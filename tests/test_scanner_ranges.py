@@ -52,7 +52,9 @@ def ligne(actif="JNJ", ut="D", alerte=None, vivant=True, touches=2, arme=True):
     base = {"actif": actif, "classe": "action", "ut": ut, "debut_impulsion": "2026-06-22", "prix_debut": 226.4,
             "fin_impulsion": "2026-07-07", "prix_fin": 268.1, "valide_le": "2026-07-15", "haut": 282.0,
             "milieu": 254.2, "bas": 226.4, "ext_haut": 298.7, "ext_bas": 209.7, "vivant": vivant, "mort_le": "",
-            "sens_mort": "", "cours": 276.2, "position": 0.1, "derniere_bougie": "2026-11-06"}
+            "sens_mort": "", "cours": 276.2, "position": 0.1, "derniere_bougie": "2026-11-06",
+            "mouvement_debut": "2026-03-02", "mouvement_prix_debut": 683.27, "mouvement_fin": "2026-05-06",
+            "mouvement_prix_fin": 494.0, "mouvement_pct": -27.7, "mouvement_fois": 4.9}
     for cote in mr.COTES:
         a = alerte if cote == "haut" else None
         base.update({f"{cote}_touches": touches if cote == "haut" else 1, f"{cote}_retour_milieu": arme,
@@ -94,9 +96,10 @@ def test_rapport_et_notification():
     assert "**JNJ** | D | distribution" in texte and "🆕" in texte
     assert "**AAPL** | 4h | distribution" in texte                   # 2e touche, retour au milieu attendu
     assert "zone 265,90–268,10 (D)" in texte
+    assert "baisse −27,7 % (×4,9) du 02/03/2026 au 06/05/2026" in texte
     titre, corps = sr.message_notification(nouvelles, "https://exemple/rapport")
     assert titre == "Ranges : 1 modèle à 2 touches"
-    assert "**D**" in corps and "📉 JNJ distribution · haut 282,00 · milieu 254,20" in corps
+    assert "**D**" in corps and "📉 JNJ distribution (après baisse −28 %) · haut 282,00 · milieu 254,20" in corps
     assert "https://exemple/rapport" in corps
     beaucoup = [dict(nouvelles[0], actif=f"X{i}") for i in range(70)]
     titre, corps = sr.message_notification(beaucoup, None)

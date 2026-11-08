@@ -398,6 +398,15 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         "position": (rng.haut - dernier) / hauteur if hauteur > 0 else np.nan,   # 0 = haut, 1 = bas
         "derniere_bougie": _jour_iso(df["end"].iloc[-1]),
     }
+    mv = rng.mouvement
+    ligne.update({
+        "mouvement_debut": _jour_iso(df.at[mv.debut, "start"]) if mv else "",
+        "mouvement_prix_debut": mv.prix_debut if mv else np.nan,
+        "mouvement_fin": _jour_iso(df.at[mv.fin, "start"]) if mv else "",
+        "mouvement_prix_fin": mv.prix_fin if mv else np.nan,
+        "mouvement_pct": mv.pourcent if mv else np.nan,
+        "mouvement_fois": mv.fois if mv else np.nan,
+    })
     for cote in mr.COTES:
         s: mr.Cote = rng.cotes[cote]
         seuil = s.seuil or mr.Seuil()
@@ -414,7 +423,8 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     return ligne
 
 
-def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable[str] = UTS) -> list[dict]:
+def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable[str] = UTS,
+                   mouvement_min: Optional[float] = mr.MOUVEMENT_MIN) -> list[dict]:
     """Ranges vivants (et morts récemment) de l'actif, avec leurs touches, sur chaque unité de temps."""
     lignes = []
     limite = actif.maintenant - pd.Timedelta(days=recent_jours)
@@ -428,7 +438,7 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
                 return None
             return mr.seuils_du_range(rng, df, ut, actif.barres)
 
-        for rng in mr.detecter_ranges(df, seuils=seuils):
+        for rng in mr.detecter_ranges(df, seuils=seuils, mouvement_min=mouvement_min):
             if rng.vivant or df.at[rng.mort, "end"] >= limite:
                 lignes.append(decrire(actif, ut, df, rng))
     return lignes
@@ -471,6 +481,19 @@ def _zone_txt(ln: dict, cote: str) -> str:
     return " · ".join(parts) or "—"
 
 
+def _mouvement_txt(ln: dict, court: bool = False) -> str:
+    """« baisse -27,7 % (×4,9) du 02/03/2026 au 06/05/2026 » ; version courte : « après baisse -28 % »."""
+    pct = ln.get("mouvement_pct")
+    if pct is None or (isinstance(pct, float) and math.isnan(pct)):
+        return ""
+    sens = "hausse" if pct > 0 else "baisse"
+    if court:
+        return f"après {sens} {pct:+.0f} %".replace("-", "−")
+    d0 = pd.Timestamp(ln["mouvement_debut"]).strftime("%d/%m/%Y")
+    d1 = pd.Timestamp(ln["mouvement_fin"]).strftime("%d/%m/%Y")
+    return (f"{sens} {pct:+.1f} % (×{ln['mouvement_fois']:.1f}) du {d0} au {d1}").replace(".", ",").replace("-", "−")
+
+
 def ligne_tableau(ln: dict, cote: str) -> str:
     icone = "📉" if cote == "haut" else "📈"
     pos = ln["position"]
@@ -478,11 +501,12 @@ def ligne_tableau(ln: dict, cote: str) -> str:
     return (f"| {icone} **{ln['actif']}** | {ln['ut']} | {mr.MODELE[cote]} | {ln[f'{cote}_touches']} | "
             f"{_date(ln.get(f'{cote}_alerte_ts')) or '—'} | {_p(ln['haut'])} | {_p(ln['milieu'])} | {_p(ln['bas'])} | "
             f"{_p(ln['ext_haut'])} / {_p(ln['ext_bas'])} | {_zone_txt(ln, cote)} | {_p(ln['cours'])} ({pos_txt}) | "
-            f"{ln['debut_impulsion']} → {ln['fin_impulsion']} |")
+            f"{_mouvement_txt(ln) or '—'} | {ln['debut_impulsion']} → {ln['fin_impulsion']} |")
 
 
 ENTETE = ("| Actif | UT | Modèle | Touches | Alerte | Haut (0) | Milieu (0,5) | Bas (1) | -0,3 / 1,3 | "
-          "Zone · liquidité | Cours (position) | Impulsion |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
+          "Zone · liquidité | Cours (position) | Gros mouvement avant | Range (début → fin de la réaction) |\n"
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 
 
 def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp, n_actifs: int,
@@ -504,7 +528,8 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
         "# Ranges — modèles d'accumulation et de distribution",
         "",
         f"_Mis à jour le {maintenant.tz_convert('Europe/Paris').strftime('%d/%m/%Y à %H h %M')} (Paris) — "
-        f"{n_actifs} actifs (S&P 500 + cryptos), ranges en W, D et 4h. Données Alpaca : actions ajustées des "
+        f"{n_actifs} actifs (S&P 500 + cryptos), ranges en W, D et 4h : premier range après un gros mouvement "
+        f"(au moins 3 fois un mouvement habituel). Données Alpaca : actions ajustées des "
         f"dividendes, séance de New York ; seules les bougies terminées comptent._",
         "",
         f"> {AVERTISSEMENT}",
@@ -540,7 +565,9 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
             "- **Zone** : zone d'offre (distribution) ou de demande (accumulation) de la 1re touche, avec "
             "l'unité de temps où elle a été trouvée. **Liquidité** : premier sommet (ou creux) intermédiaire "
             "entre la touche et le retour au milieu, situé entre 0 et 0,25 (ou 0,75 et 1).",
-            "- **Impulsion** : dates du bas et du haut (ou du haut et du bas) qui ont formé le range, "
+            "- **Gros mouvement avant** : la hausse ou la baisse (au moins 3 fois un mouvement habituel de "
+            "l'actif) juste avant le range ; seul le premier range qui la suit est suivi.",
+            "- **Range** : dates du point où finit le gros mouvement et de l'extrême de la première réaction, "
             "à reprendre dans l'outil Fibonacci de TradingView.",
             "- Règles complètes : `docs/REGLES.md`.", ""]
     return "\n".join(out)
@@ -561,8 +588,9 @@ def message_notification(nouvelles: list[dict], lien: Optional[str], max_lignes:
             if montrees == max_lignes:
                 break
             icone = "📉" if a["cote"] == "haut" else "📈"
-            lignes.append(f"{icone} {a['actif']} {a['modele']} · haut {_p(a['haut'])} · milieu {_p(a['milieu'])} · "
-                          f"bas {_p(a['bas'])} · cours {_p(a['cours'])}")
+            apres = _mouvement_txt(a, court=True)
+            lignes.append(f"{icone} {a['actif']} {a['modele']}{' (' + apres + ')' if apres else ''} · "
+                          f"haut {_p(a['haut'])} · milieu {_p(a['milieu'])} · bas {_p(a['bas'])}")
             montrees += 1
         blocs.append("\n".join(lignes))
     if len(nouvelles) > montrees:
@@ -607,6 +635,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--notifier", action="store_true", help="envoie les nouvelles alertes sur le téléphone (ntfy)")
     ap.add_argument("--lien", help="adresse du rapport, ajoutée à la notification")
     ap.add_argument("--jours", type=int, default=JOURS_ALERTE, help="ancienneté maximale d'une alerte envoyée")
+    ap.add_argument("--mouvement-min", type=float, default=mr.MOUVEMENT_MIN,
+                    help="taille d'un gros mouvement, en mouvements habituels (0 : tous les ranges)")
     args = ap.parse_args(argv)
 
     maintenant = pd.Timestamp.now(tz="UTC").floor("min")
@@ -627,7 +657,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     def analyser(actif: Actif) -> tuple[list[dict], Optional[str]]:
         actif.http = http_du_fil()
         try:
-            return analyser_actif(actif, args.jours), None
+            return analyser_actif(actif, args.jours, mouvement_min=args.mouvement_min or None), None
         except Exception:  # noqa: BLE001 — un actif en échec ne doit pas arrêter le scanner
             return [], traceback.format_exc()
         finally:

@@ -38,15 +38,30 @@ TradingView (244,6 / 231,4 / 241,6 / 233,0 / … / 281,1 / 260,7 / 273,7 / 251,2
 
 Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le graphique en direct.
 
-### 2. Le range
-- **Formation** : un haut et un bas consécutifs du Zig Zag, après une hausse ou une baisse.
-  Le retracement de Fibonacci donne 0 (haut), 0,5 (milieu), 1 (bas), -0,3 et 1,3.
-- **Validation** : le prix doit revenir au 0,5 (une mèche suffit) après le dernier point du
-  mouvement. Sinon le range n'existe pas.
-- **Pendant le repli**, un petit creux (ou sommet) intermédiaire ne remplace pas le range en attente.
-  Si le prix repart au-delà de l'extrême, la dernière jambe du Zig Zag devient le nouveau mouvement.
+### 2. Le gros mouvement
+- C'est une hausse ou une baisse, en une ou plusieurs vagues, qui se termine sur un point du Zig Zag.
+- On la mesure depuis l'extrême opposé atteint depuis la dernière fois que le prix est allé plus loin
+  que ce point, en remontant 250 bougies au plus.
+- Elle est **grosse** à partir de **3 fois un mouvement habituel** de l'actif, dans la même unité de
+  temps. Le mouvement habituel est la taille médiane de ses 20 derniers mouvements de Zig Zag.
+- Exemple (ta capture) : LMT en D, baisse du haut du 02/03/2026 (683,27) au bas du 06/05/2026
+  (494,00), soit −27,7 % ou 4,9 fois un mouvement habituel (38,76 $).
+
+### 3. Le range
+- **Seul le premier range après un gros mouvement est suivi.** Le range part du point où le gros
+  mouvement se termine : le 1 après une baisse, le 0 après une hausse. Il va jusqu'à l'extrême de la
+  première réaction. Le retracement de Fibonacci donne 0 (haut), 0,5 (milieu), 1 (bas), -0,3 et 1,3.
+- **Validation** : le prix doit revenir au 0,5 (une mèche suffit) après l'extrême de la réaction.
+  Sinon le range n'existe pas.
+- **Pendant le repli**, un petit creux (ou sommet) intermédiaire ne change rien. Si la réaction repart
+  plus loin que son extrême, le range s'agrandit et garde son point de départ.
+- **Si la réaction est elle-même un gros mouvement** (3 fois un mouvement habituel), c'est elle qui
+  devient le gros mouvement : le range partira de son extrême.
 - **Un seul range à la fois par unité de temps** : une fois validé, on le garde jusqu'à sa mort. Les
-  petits mouvements à l'intérieur ne créent pas de nouveau range.
+  petits mouvements à l'intérieur ne créent pas de nouveau range. Après sa mort, on attend le gros
+  mouvement suivant.
+- Exemple LMT en D : premier range du bas du 06/05 (494,00) au haut de la réaction du 11/06 (547,60),
+  validé le 18/06 au retour au milieu.
 - **Décalage** :
   - une mèche ou une clôture entre 0 et -0,3 déplace le haut sur cette mèche, et le 0,5 est recalculé ;
   - une mèche au-delà de -0,3 avec une clôture revenue en dessous : le range reste valide et le haut
@@ -54,7 +69,7 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
   - même chose en bas entre 1 et 1,3.
 - **Mort** : une clôture au-delà de -0,3 ou de 1,3.
 
-### 3. Les touches
+### 4. Les touches
 - Le haut et le bas qui forment le range sont la **1re touche** de chaque côté. Les deux côtés sont
   suivis en parallèle : en haut pour une **distribution**, en bas pour une **accumulation**.
 - Après un **retour au milieu**, il y a une nouvelle touche quand le prix atteint, avec une mèche ou
@@ -64,7 +79,7 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
   - le haut (ou le bas) du range, ou au-delà, ce qui décale le range.
 - **ALERTE** : 2e touche, puis retour au milieu, sans que le range soit mort entre-temps.
 
-### 4. La zone d'offre / de demande
+### 5. La zone d'offre / de demande
 On cherche la zone de la 1re touche en partant de l'unité de temps du range, puis en descendant
 (W → D → 4h → 1h → 30 min → 15 min → 5 min). On ne descend que si on ne trouve pas.
 
@@ -74,7 +89,7 @@ On cherche la zone de la 1re touche en partant de l'unité de temps du range, pu
 - **Accumulation** : on prend la bougie rouge de l'extrême, ou à défaut la bougie rouge juste avant.
   Elle doit avoir une mèche basse d'au moins 40 %. La zone va du bas de la mèche à la clôture.
 
-### 5. Le niveau de liquidité
+### 6. Le niveau de liquidité
 On prend la jambe du Zig Zag entre la 1re touche et le retour au milieu, avec la même cascade
 d'unités de temps.
 - **Distribution** : premier sommet intermédiaire après la touche. Il doit être entre 0 et 0,25.
@@ -91,6 +106,9 @@ rapport indique où il a été trouvé.
 | Actifs | S&P 500 + top 20 crypto |
 | Unités de temps du range | W, D et 4h, chacune à part |
 | Petits ranges à l'intérieur | Garder le grand range jusqu'à sa mort |
+| Quels ranges | Le premier range après un gros mouvement, qui arrive juste avant le range |
+| Gros mouvement | Au moins 3 fois un mouvement habituel de l'actif |
+| Durée maximale | Aucune (tu juges sur les alertes) |
 | 1re touche | Le haut et le bas du range comptent ; les deux côtés sont suivis |
 | Décalage | Décaler sur la mèche et recalculer tous les niveaux |
 | Mèche « importante » | Au moins 40 % de la hauteur de la bougie |
@@ -116,8 +134,5 @@ rapport indique où il a été trouvé.
 - **Le retour au milieu entre chaque touche** : tu voulais qu'on en reparle. Pour l'instant, il faut
   un retour au 0,5 après chaque touche, et la 2e touche suivie d'un retour au milieu déclenche l'alerte.
 - Les 3e touches sont comptées dans le rapport, mais elles n'envoient pas d'alerte.
-- **Volume d'alertes.** Le premier passage complet (08/11/2026, environ 25 min pour 522 actifs) a
-  trouvé 104 alertes sur les 5 derniers jours : environ 60 en 4h, 35 en D et 22 en W.
-- **Ranges W très anciens.** Après une impulsion énorme, le 1,3 tombe presque à zéro et le range ne
-  meurt plus. Exemple : MRNA, range 117 → 497 de 2021, 2e touche en 2022, retour au milieu en novembre
-  2026. Faut-il un âge maximal du range, ou un délai maximal entre la 2e touche et le retour au milieu ?
+- **Volume d'alertes.** Sans la règle du gros mouvement, le passage complet du 08/11/2026 trouvait
+  104 alertes sur 5 jours. La règle du premier range après un gros mouvement en garde beaucoup moins.
