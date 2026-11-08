@@ -195,3 +195,20 @@ def test_un_seul_range_par_gros_mouvement():
     ranges = mr.detecter_ranges(df)
     assert ranges[0].mort is not None and ranges[0].sens_mort == "haut"
     assert all(r.mouvement is not None and r.mouvement.fois >= mr.MOUVEMENT_MIN for r in ranges)
+
+
+def test_zone_et_liquidite_recalculees_sur_le_nouveau_haut():
+    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR)
+    appels = []
+    nouveau = mr.Seuil(liquidite=mr.Liquidite("1h", 119.0, df.start.iloc[0]))
+
+    def recalcul(cote, barre_extreme, barre_milieu, haut, bas):
+        appels.append((cote, barre_extreme, barre_milieu, haut, bas))
+        return nouveau
+
+    rng = mr.detecter_ranges(df, seuils=lambda r: {"haut": mr.Seuil(), "bas": mr.Seuil()},
+                             mouvement_min=None, recalcul=recalcul)[-1]
+    i_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2) - 1          # bougie de la mèche à 121,2
+    assert appels == [("haut", i_haut, len(df) - 1, pytest.approx(121.2), pytest.approx(99.8))]
+    assert rng.cotes["haut"].seuil is nouveau                      # en haut du range décalé
+    assert rng.cotes["bas"].seuil.liquidite is None                # le bas n'a pas bougé

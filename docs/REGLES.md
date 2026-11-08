@@ -89,7 +89,15 @@ On cherche la zone de la 1re touche en partant de l'unité de temps du range, pu
 - **Accumulation** : on prend la bougie rouge de l'extrême, ou à défaut la bougie rouge juste avant.
   Elle doit avoir une mèche basse d'au moins 40 %. La zone va du bas de la mèche à la clôture.
 
-### 6. Le niveau de liquidité
+### 6. Zone et liquidité suivent le haut (ou le bas) du range
+- Elles appartiennent toujours à l'extrême du range : en haut pour une distribution, en bas pour une
+  accumulation.
+- Quand le haut (ou le bas) se décale, elles sont recalculées sur le nouveau point au retour au milieu
+  qui suit. La jambe de la liquidité va alors du nouveau point jusqu'à ce retour.
+- Exemple WM en 4h : le haut passe de 241,47 à 247,40 le 05/11. La zone devient 241,93–247,40 (4h) et
+  la liquidité 242,90 (15 min), soit 0,20 du range.
+
+### 7. Le niveau de liquidité
 On prend la jambe du Zig Zag entre la 1re touche et le retour au milieu, avec la même cascade
 d'unités de temps.
 - **Distribution** : premier sommet intermédiaire après la touche. Il doit être entre 0 et 0,25.

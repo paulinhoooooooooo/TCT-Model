@@ -36,6 +36,11 @@ Zone d'offre / de demande (cherchée de l'unité de temps du range vers le 5 min
     la bougie ; zone = du haut de la mèche à la clôture. Accumulation : la bougie rouge avant la
     hausse, au creux, avec une mèche basse d'au moins 40 % ; zone = du bas de la mèche à la clôture.
 
+Zone et liquidité suivent le range
+  * Elles appartiennent à l'extrême du range : en haut pour une distribution, en bas pour une
+    accumulation. Quand le haut (ou le bas) se décale, elles sont recalculées sur le nouveau point, au
+    retour au milieu qui suit (la jambe de la liquidité va du nouveau point à ce retour).
+
 Niveau de liquidité (même cascade d'unités de temps)
   * Sur la jambe du Zig Zag entre la touche et le retour au milieu : le premier sommet intermédiaire
     (distribution), qui doit se trouver entre 0 et 0,25 ; ou le premier creux intermédiaire
@@ -222,13 +227,16 @@ def mouvement_vers(pivots: list[Pivot], k: int, h: np.ndarray, l: np.ndarray,
 
 def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                     seuils: Optional[Callable[[RangeTCT], dict]] = None,
-                    mouvement_min: Optional[float] = MOUVEMENT_MIN) -> list[RangeTCT]:
+                    mouvement_min: Optional[float] = MOUVEMENT_MIN,
+                    recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None
+                    ) -> list[RangeTCT]:
     """Ranges successifs de la série (le dernier peut être encore vivant).
 
     `mouvement_min` : seuls les premiers ranges après un mouvement d'au moins `mouvement_min` fois un
     mouvement habituel sont formés ; None : un range peut naître de n'importe quel mouvement.
     `seuils(range)` (facultatif) renvoie {"haut": Seuil, "bas": Seuil} pour un range ; sans lui, une
-    touche n'a lieu qu'au haut ou au bas du range."""
+    touche n'a lieu qu'au haut ou au bas du range. `recalcul(cote, barre_extreme, barre_milieu, haut,
+    bas)` (facultatif) recalcule la zone et la liquidité d'un côté quand son extrême s'est décalé."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n = len(c)
     if pivots is None:
@@ -308,7 +316,7 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
             if seuils is not None and (rng.mort is None or rng.mort > rng.validation):
                 s = seuils(rng)                   # None : range sans intérêt (mort depuis longtemps)
                 if s:
-                    _vie(rng, o, h, l, c, s)
+                    _vie(rng, o, h, l, c, s, recalcul)
             cand, milieu_j = None, None
             if rng.mort is not None and rng.mort <= rng.validation:
                 # mort avant même d'être visible (pivot validé tard) : pas de range
@@ -325,7 +333,8 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
     return ranges
 
 
-def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict]) -> None:
+def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
+         recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None) -> None:
     """Rejoue le range bougie par bougie depuis le retour au milieu : décalages, mort, touches, alertes."""
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
@@ -333,6 +342,8 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict]) -> None:
         cotes[k].barres_touches.append(rng.cote_extreme(k).barre)
     ev = [{"type": "validation", "barre": rng.validation}]
     mort = sens = None
+    barre_extreme = {k: rng.cote_extreme(k).barre for k in COTES}   # bougie du haut / du bas actuel
+    a_recalculer = {k: False for k in COTES}
     # Limites -0,3 / 1,3 : celles du range tel qu'il était avant la sortie en cours. Pendant une sortie
     # au-delà du haut (ou du bas), le haut suit les mèches mais la limite ne s'éloigne pas avec lui,
     # sinon une tendance qui monte bougie après bougie ne tuerait jamais le range. Elle est recalculée
@@ -346,9 +357,11 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict]) -> None:
             break
         if h[i] > haut:
             haut = h[i]
+            barre_extreme["haut"], a_recalculer["haut"] = i, True
             ev.append({"type": "decalage", "barre": i, "cote": "haut", "prix": haut})
         if l[i] < bas:
             bas = l[i]
+            barre_extreme["bas"], a_recalculer["bas"] = i, True
             ev.append({"type": "decalage", "barre": i, "cote": "bas", "prix": bas})
         mid = (haut + bas) / 2
         if l[i] <= mid:                     # pas (ou plus) de sortie par le haut
@@ -368,6 +381,11 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict]) -> None:
             elif (k == "haut" and l[i] <= mid) or (k == "bas" and h[i] >= mid):
                 s.arme = True
                 ev.append({"type": "retour_milieu", "barre": i, "cote": k, "n": s.touches})
+                if a_recalculer[k] and recalcul is not None:
+                    # l'extrême s'est décalé : zone et liquidité du nouveau haut (ou bas)
+                    s.seuil = recalcul(k, barre_extreme[k], i, haut, bas)
+                    a_recalculer[k] = False
+                    ev.append({"type": "seuil_recalcule", "barre": i, "cote": k})
                 if s.touches == TOUCHES_ALERTE and s.alerte is None:
                     s.alerte = i
                     ev.append({"type": "alerte", "barre": i, "cote": k})
@@ -459,18 +477,26 @@ def niveau_liquidite(barres: SourceBarres, cascade: list[str], cote: str, debut:
     return None
 
 
+def seuil_cote(df: pd.DataFrame, ut: str, barres: SourceBarres, cote: str, barre_extreme: int,
+               barre_milieu: int, haut: float, bas: float, meche_min: float = MECHE_MIN) -> Seuil:
+    """Zone et liquidité d'un côté du range : autour de la bougie de son extrême (le haut pour une
+    distribution, le bas pour une accumulation), sur la jambe qui va jusqu'au retour au milieu.
+    La liquidité doit être entre 0 et 0,25 (ou 0,75 et 1) du range (haut, bas)."""
+    cascade = CASCADES[ut]
+    niv = niveaux(haut, bas)
+    debut, fin = df.at[barre_extreme, "start"], df.at[barre_extreme, "end"]
+    fin_jambe = df.at[min(barre_milieu, len(df) - 1), "end"]
+    zone = zone_offre_demande(barres, cascade, cote, debut, fin, meche_min)
+    limite = niv["0.25"] if cote == "haut" else niv["0.75"]
+    liq = niveau_liquidite(barres, cascade, cote, debut, fin, fin_jambe, niv["0.5"], limite)
+    return Seuil(zone=zone, liquidite=liq)
+
+
 def seuils_du_range(rng: RangeTCT, df: pd.DataFrame, ut: str, barres: SourceBarres,
                     meche_min: float = MECHE_MIN) -> dict:
     """{"haut": Seuil, "bas": Seuil} : zone et liquidité de la 1re touche de chaque côté."""
-    cascade = CASCADES[ut]
-    niv = niveaux(rng.haut0, rng.bas0)
     out = {}
     for cote in COTES:
         barre_touche, barre_milieu = rng.jambe(cote)
-        debut, fin = df.at[barre_touche, "start"], df.at[barre_touche, "end"]
-        fin_jambe = df.at[min(barre_milieu, len(df) - 1), "end"]
-        zone = zone_offre_demande(barres, cascade, cote, debut, fin, meche_min)
-        limite = niv["0.25"] if cote == "haut" else niv["0.75"]
-        liq = niveau_liquidite(barres, cascade, cote, debut, fin, fin_jambe, niv["0.5"], limite)
-        out[cote] = Seuil(zone=zone, liquidite=liq)
+        out[cote] = seuil_cote(df, ut, barres, cote, barre_touche, barre_milieu, rng.haut0, rng.bas0, meche_min)
     return out

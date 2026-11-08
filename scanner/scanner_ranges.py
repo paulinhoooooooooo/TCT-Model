@@ -438,7 +438,10 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
                 return None
             return mr.seuils_du_range(rng, df, ut, actif.barres)
 
-        for rng in mr.detecter_ranges(df, seuils=seuils, mouvement_min=mouvement_min):
+        def recalcul(cote, barre_extreme, barre_milieu, haut, bas, df=df, ut=ut):
+            return mr.seuil_cote(df, ut, actif.barres, cote, barre_extreme, barre_milieu, haut, bas)
+
+        for rng in mr.detecter_ranges(df, seuils=seuils, mouvement_min=mouvement_min, recalcul=recalcul):
             if rng.vivant or df.at[rng.mort, "end"] >= limite:
                 lignes.append(decrire(actif, ut, df, rng))
     return lignes
@@ -562,7 +565,8 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
             "- **Haut (0), Milieu (0,5), Bas (1)** : niveaux du retracement de Fibonacci du range, après "
             "décalage éventuel du haut ou du bas. **-0,3 / 1,3** : une clôture au-delà tue le range.",
             "- **Position** : où est le dernier cours dans le range (0 = au haut, 1 = au bas).",
-            "- **Zone** : zone d'offre (distribution) ou de demande (accumulation) de la 1re touche, avec "
+            "- **Zone** : zone d'offre (distribution) ou de demande (accumulation) du haut (ou du bas) actuel "
+            "du range, recalculée quand il se décale, avec "
             "l'unité de temps où elle a été trouvée. **Liquidité** : premier sommet (ou creux) intermédiaire "
             "entre la touche et le retour au milieu, situé entre 0 et 0,25 (ou 0,75 et 1).",
             "- **Gros mouvement avant** : la hausse ou la baisse (au moins 3 fois un mouvement habituel de "
