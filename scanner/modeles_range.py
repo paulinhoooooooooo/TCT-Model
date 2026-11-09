@@ -12,7 +12,9 @@ Gros mouvement
     un mouvement habituel de l'actif (taille médiane de ses 20 derniers mouvements de Zig Zag).
 
 Range
-  * Seul le PREMIER range après un gros mouvement est suivi. Il part du point où le gros mouvement se
+  * Seul le PREMIER range après un gros mouvement est suivi. Après la mort d'un range, le mouvement
+    suivant n'est mesuré qu'à partir de cette mort : dans une tendance, il faut un nouveau gros
+    mouvement pour former le range suivant. Il part du point où le gros mouvement se
     termine (1 après une baisse, 0 après une hausse) et va jusqu'à l'extrême de la première réaction.
     Niveaux du retracement de Fibonacci : 0 = haut, 1 = bas, 0,5 = milieu, extensions -0,3 et 1,3.
   * Le range n'est validé que si le prix revient au 0,5 après l'extrême de la réaction. Pendant le
@@ -194,11 +196,12 @@ def _au_dela(p: Pivot, ref: Pivot) -> bool:
 
 
 def mouvement_vers(pivots: list[Pivot], k: int, h: np.ndarray, l: np.ndarray,
-                   recul: int = RECUL_MAX, nb: int = NB_MOUVEMENTS) -> Optional[Mouvement]:
+                   recul: int = RECUL_MAX, nb: int = NB_MOUVEMENTS, depuis: int = 0) -> Optional[Mouvement]:
     """Mouvement (une ou plusieurs vagues) qui se termine sur le pivot pivots[k].
 
     Début : l'extrême opposé (plus haut pour un creux, plus bas pour un sommet) atteint depuis la
-    dernière bougie où le prix est allé plus loin que le pivot, sur `recul` bougies au plus. Le pivot est
+    dernière bougie où le prix est allé plus loin que le pivot, sur `recul` bougies au plus et pas avant
+    la bougie `depuis` (la mort du range précédent : un nouveau range exige un nouveau mouvement). Le pivot est
     donc le point le plus bas (ou le plus haut) de tout le mouvement. Mouvement habituel : médiane des
     `nb` mouvements du Zig Zag qui précèdent (pivots déjà validés, aucune information future)."""
     p = pivots[k]
@@ -206,7 +209,7 @@ def mouvement_vers(pivots: list[Pivot], k: int, h: np.ndarray, l: np.ndarray,
         return None
     legs = [abs(pivots[m + 1].prix - pivots[m].prix) for m in range(max(0, k - nb), k)]
     j = p.barre - 1
-    limite = max(0, p.barre - recul)
+    limite = max(0, p.barre - recul, depuis)
     if p.type == "bas":
         while j >= limite and l[j] >= p.prix:   # une mèche égale fait partie du même creux
             j -= 1
@@ -262,7 +265,7 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                 continue
             nouveau = None
             if mouvement_min is not None:
-                mv = mouvement_vers(pivots, k_p, h, l)
+                mv = mouvement_vers(pivots, k_p, h, l, depuis=max(mort_a, 0))
                 if mv is not None and mv.fois >= mouvement_min:
                     ancre, ancre_mv = p, mv          # un gros mouvement se termine ici
                     cand, milieu_j, perime = None, None, False

@@ -212,3 +212,14 @@ def test_zone_et_liquidite_recalculees_sur_le_nouveau_haut():
     assert appels == [("haut", i_haut, len(df) - 1, pytest.approx(121.2), pytest.approx(99.8))]
     assert rng.cotes["haut"].seuil is nouveau                      # en haut du range décalé
     assert rng.cotes["bas"].seuil.liquidite is None                # le bas n'a pas bougé
+
+
+def test_dans_une_tendance_il_faut_un_nouveau_gros_mouvement():
+    # hausse énorme -> range -> petite poussée qui tue le range -> nouveau range : le 2e ne compte pas,
+    # car depuis la mort du 1er la poussée n'est pas un gros mouvement (même si la tendance l'est)
+    hausse = [100 + 3 * i for i in range(1, 12)]                      # 103 -> 133
+    df = barres(OSCILLATIONS[:-1] + [128, 125, 122, 119, 116, 113, 110, 107, 104, 101] + hausse
+                + [131, 129, 127, 129, 131, 133, 136, 139, 137, 135, 136, 138, 136, 134])
+    ranges = mr.detecter_ranges(df)
+    # sans la mesure depuis la mort du range, un 2e range (139,2 -> 134,8) reprenait la hausse depuis 100,8
+    assert len(ranges) == 1 and ranges[0].mort is not None

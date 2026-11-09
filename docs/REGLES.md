@@ -59,7 +59,8 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
   devient le gros mouvement : le range partira de son extrême.
 - **Un seul range à la fois par unité de temps** : une fois validé, on le garde jusqu'à sa mort. Les
   petits mouvements à l'intérieur ne créent pas de nouveau range. Après sa mort, on attend le gros
-  mouvement suivant.
+  mouvement suivant, **mesuré seulement à partir de cette mort** : dans une tendance, chaque nouveau
+  sommet ne compte pas comme la fin du même gros mouvement, il faut un nouveau gros mouvement.
 - Exemple LMT en D : premier range du bas du 06/05 (494,00) au haut de la réaction du 11/06 (547,60),
   validé le 18/06 au retour au milieu.
 - **Décalage** :
