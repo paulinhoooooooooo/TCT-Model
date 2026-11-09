@@ -54,7 +54,8 @@ def ligne(actif="JNJ", ut="D", alerte=None, vivant=True, touches=2, arme=True):
             "milieu": 254.2, "bas": 226.4, "ext_haut": 298.7, "ext_bas": 209.7, "vivant": vivant, "mort_le": "",
             "sens_mort": "", "cours": 276.2, "position": 0.1, "derniere_bougie": "2026-11-06",
             "mouvement_debut": "2026-03-02", "mouvement_prix_debut": 683.27, "mouvement_fin": "2026-05-06",
-            "mouvement_prix_fin": 494.0, "mouvement_pct": -27.7, "mouvement_fois": 4.9}
+            "mouvement_prix_fin": 494.0, "mouvement_pct": -27.7, "mouvement_fois": 4.9,
+            "haut_date": "30/10/26", "bas_date": "22/06/26"}
     for cote in mr.COTES:
         a = alerte if cote == "haut" else None
         base.update({f"{cote}_touches": touches if cote == "haut" else 1, f"{cote}_retour_milieu": arme,
@@ -99,11 +100,12 @@ def test_rapport_et_notification():
     assert "baisse −27,7 % (×4,9) du 02/03/2026 au 06/05/2026" in texte
     titre, corps = sr.message_notification(nouvelles, "https://exemple/rapport")
     assert titre == "Ranges : 1 modèle à 2 touches"
-    assert "**D**" in corps and "📉 JNJ distribution (après baisse −28 %) · haut 282,00 · milieu 254,20" in corps
+    assert "**D**" in corps
+    assert "📉 JNJ distribution (après baisse −28 %) · haut 282,00 (30/10/26) · milieu 254,20 · bas 226,40 (22/06/26)" in corps
     assert "https://exemple/rapport" in corps
     beaucoup = [dict(nouvelles[0], actif=f"X{i}") for i in range(70)]
     titre, corps = sr.message_notification(beaucoup, None)
-    assert titre == "Ranges : 70 modèles à 2 touches" and "… et 35 autres dans le rapport." in corps
+    assert titre == "Ranges : 70 modèles à 2 touches" and "… et 45 autres dans le rapport." in corps
     assert len(corps.encode()) < 3900                               # limite d'un message ntfy
 
 
@@ -120,3 +122,19 @@ def test_meches_aberrantes_ramenees_au_corps():
     assert df["high"].iloc[0] == 0.000017          # plus haut 227 fois au-dessus du corps : erroné
     assert df["low"].iloc[1] == 19.0               # plus bas 3,8 fois sous le corps : erroné
     assert (df["high"].iloc[2], df["low"].iloc[2]) == (24.0, 9.0)   # grandes mèches réelles gardées
+
+
+def test_dates_du_haut_et_du_bas():
+    df = pd.DataFrame({"start": pd.to_datetime(["2026-11-03 18:30", "2026-11-04 00:00"], utc=True)})
+    assert sr._quand(df, 0, "4h", crypto=False) == "03/11/26 13h30"      # heure de New York
+    assert sr._quand(df, 1, "4h", crypto=True) == "04/11/26 00h00"       # UTC pour la crypto
+    assert sr._quand(df, 0, "D", crypto=False) == "03/11/26"
+
+
+def test_message_ranges_en_cours():
+    al = ligne(alerte=MAINTENANT - pd.Timedelta(days=1))
+    attente = ligne(actif="AAPL", ut="4h", touches=2, arme=False)
+    titre, corps = sr.message_ranges_en_cours([al, attente, ligne(actif="MSFT", vivant=False)], MAINTENANT)
+    assert titre == "Ranges en cours (2)"
+    assert "JNJ · haut 282,00 (30/10/26) · bas 226,40 (22/06/26) · cours 276,20 · 📉🔔2 📈1" in corps
+    assert "AAPL · haut" in corps and "📉⏳2" in corps and "MSFT" not in corps

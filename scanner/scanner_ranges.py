@@ -393,6 +393,20 @@ def _jour_iso(ts) -> str:
     return pd.Timestamp(ts).tz_convert("UTC").strftime("%Y-%m-%d") if ts is not None else ""
 
 
+def _quand(df: pd.DataFrame, barre: int, ut: str, crypto: bool) -> str:
+    """Date d'une bougie, comme sur TradingView : « 03/11/26 » en W et D ; « 03/11/26 13h30 » en 4h
+    (heure de New York pour une action, UTC pour une crypto)."""
+    if barre < 0:
+        return ""
+    t = pd.Timestamp(df.at[barre, "start"])
+    if ut == "W":
+        t = t.tz_convert("UTC" if crypto else NY)
+        return t.strftime("sem. %d/%m/%y")
+    if ut == "D":
+        return t.tz_convert("UTC" if crypto else NY).strftime("%d/%m/%y")
+    return t.tz_convert("UTC" if crypto else NY).strftime("%d/%m/%y %Hh%M")
+
+
 def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     """Une ligne du rapport pour un range."""
     niv = mr.niveaux(rng.haut, rng.bas)
@@ -408,6 +422,8 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         "sens_mort": rng.sens_mort or "", "cours": dernier,
         "position": (rng.haut - dernier) / hauteur if hauteur > 0 else np.nan,   # 0 = haut, 1 = bas
         "derniere_bougie": _jour_iso(df["end"].iloc[-1]),
+        "haut_date": _quand(df, rng.barre_haut, ut, actif.crypto),
+        "bas_date": _quand(df, rng.barre_bas, ut, actif.crypto),
     }
     mv = rng.mouvement
     ligne.update({
@@ -508,12 +524,19 @@ def _mouvement_txt(ln: dict, court: bool = False) -> str:
     return (f"{sens} {pct:+.1f} % (×{ln['mouvement_fois']:.1f}) du {d0} au {d1}").replace(".", ",").replace("-", "−")
 
 
+def _d(ln: dict, cote: str) -> str:
+    """« (03/11/26) » : date du haut ou du bas du range, pour le retrouver vite sur le graphique."""
+    quand = ln.get(f"{cote}_date")
+    return f" ({quand})" if isinstance(quand, str) and quand else ""
+
+
 def ligne_tableau(ln: dict, cote: str) -> str:
     icone = "📉" if cote == "haut" else "📈"
     pos = ln["position"]
     pos_txt = f"{pos:.2f}".replace(".", ",") if not math.isnan(pos) else ""
     return (f"| {icone} **{ln['actif']}** | {ln['ut']} | {mr.MODELE[cote]} | {ln[f'{cote}_touches']} | "
-            f"{_date(ln.get(f'{cote}_alerte_ts')) or '—'} | {_p(ln['haut'])} | {_p(ln['milieu'])} | {_p(ln['bas'])} | "
+            f"{_date(ln.get(f'{cote}_alerte_ts')) or '—'} | {_p(ln['haut'])}{_d(ln, 'haut')} | {_p(ln['milieu'])} | "
+            f"{_p(ln['bas'])}{_d(ln, 'bas')} | "
             f"{_p(ln['ext_haut'])} / {_p(ln['ext_bas'])} | {_zone_txt(ln, cote)} | {_p(ln['cours'])} ({pos_txt}) | "
             f"{_mouvement_txt(ln) or '—'} | {ln['debut_impulsion']} → {ln['fin_impulsion']} |")
 
@@ -588,7 +611,7 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
     return "\n".join(out)
 
 
-def message_notification(nouvelles: list[dict], lien: Optional[str], max_lignes: int = 35) -> tuple[str, str]:
+def message_notification(nouvelles: list[dict], lien: Optional[str], max_lignes: int = 25) -> tuple[str, str]:
     """Titre et texte de la notification : une ligne par alerte, regroupées par unité de temps."""
     titre = (f"Ranges : {len(nouvelles)} modèle à 2 touches" if len(nouvelles) == 1
              else f"Ranges : {len(nouvelles)} modèles à 2 touches")
@@ -605,7 +628,8 @@ def message_notification(nouvelles: list[dict], lien: Optional[str], max_lignes:
             icone = "📉" if a["cote"] == "haut" else "📈"
             apres = _mouvement_txt(a, court=True)
             lignes.append(f"{icone} {a['actif']} {a['modele']}{' (' + apres + ')' if apres else ''} · "
-                          f"haut {_p(a['haut'])} · milieu {_p(a['milieu'])} · bas {_p(a['bas'])}")
+                          f"haut {_p(a['haut'])}{_d(a, 'haut')} · milieu {_p(a['milieu'])} · "
+                          f"bas {_p(a['bas'])}{_d(a, 'bas')}")
             montrees += 1
         blocs.append("\n".join(lignes))
     if len(nouvelles) > montrees:
@@ -613,6 +637,32 @@ def message_notification(nouvelles: list[dict], lien: Optional[str], max_lignes:
     if lien:
         blocs.append(f"Rapport complet (zones, liquidité, dates) : {lien}")
     return titre, "\n\n".join(blocs)
+
+
+def message_ranges_en_cours(lignes: list[dict], maintenant: pd.Timestamp, titre: str = "Ranges en cours",
+                            recent_jours: int = JOURS_ALERTE) -> tuple[str, str]:
+    """Tous les ranges vivants, une ligne chacun avec les dates du haut et du bas, et les touches de chaque
+    côté : 🔔 alerte récente (2 touches + retour au milieu), ⏳ touche en cours, retour au milieu attendu."""
+    limite = maintenant - pd.Timedelta(days=recent_jours)
+
+    def etat(ln, cote):
+        t, arme, al = ln[f"{cote}_touches"], ln[f"{cote}_retour_milieu"], ln.get(f"{cote}_alerte_ts")
+        if al is not None and not (isinstance(al, float) and math.isnan(al)) and pd.Timestamp(al) >= limite:
+            return f"🔔{t}"
+        return f"⏳{t}" if t >= 2 and not arme else str(t)
+
+    vivants = [ln for ln in lignes if ln["vivant"]]
+    blocs = []
+    for ut in UTS:
+        du_ut = sorted((ln for ln in vivants if ln["ut"] == ut), key=lambda ln: ln["actif"])
+        if du_ut:
+            blocs.append("\n".join([f"**{ut}**"] + [
+                f"{ln['actif'].replace('/USD', '')} · haut {_p(ln['haut'])}{_d(ln, 'haut')} · "
+                f"bas {_p(ln['bas'])}{_d(ln, 'bas')} · cours {_p(ln['cours'])} · "
+                f"📉{etat(ln, 'haut')} 📈{etat(ln, 'bas')}" for ln in du_ut]))
+    blocs.append("📉 touches en haut · 📈 touches en bas · 🔔 2 touches + retour au milieu · "
+                 "⏳ touche en cours, retour au milieu attendu")
+    return f"{titre} ({len(vivants)})", "\n\n".join(blocs)
 
 
 def lire_etat(chemin: Optional[Path]) -> dict:

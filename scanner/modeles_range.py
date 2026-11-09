@@ -169,6 +169,8 @@ class RangeTCT:
     cotes: dict = field(default_factory=dict)
     evenements: list = field(default_factory=list)
     mouvement: Optional[Mouvement] = None   # gros mouvement juste avant le range
+    barre_haut: int = -1                    # bougie du haut actuel (après extension)
+    barre_bas: int = -1                     # bougie du bas actuel
 
     @property
     def vivant(self) -> bool:
@@ -400,6 +402,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                     s.alerte = i
                     ev.append({"type": "alerte", "barre": i, "cote": k})
     rng.haut, rng.bas, rng.mort, rng.sens_mort = haut, bas, mort, sens
+    rng.barre_haut, rng.barre_bas = barre_extreme["haut"], barre_extreme["bas"]
     rng.cotes, rng.evenements = cotes, ev
 
 
