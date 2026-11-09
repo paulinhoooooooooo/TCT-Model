@@ -136,5 +136,5 @@ def test_message_ranges_en_cours():
     attente = ligne(actif="AAPL", ut="4h", touches=2, arme=False)
     titre, corps = sr.message_ranges_en_cours([al, attente, ligne(actif="MSFT", vivant=False)], MAINTENANT)
     assert titre == "Ranges en cours (2)"
-    assert "JNJ · haut 282,00 (30/10/26) · bas 226,40 (22/06/26) · cours 276,20 · 📉🔔2 📈1" in corps
-    assert "AAPL · haut" in corps and "📉⏳2" in corps and "MSFT" not in corps
+    assert "JNJ · haut 282,00 (30/10/26) · bas 226,40 (22/06/26) · cours 276,20 · touches haut 🔔2 / bas 1" in corps
+    assert "AAPL · haut" in corps and "touches haut ⏳2" in corps and "MSFT" not in corps

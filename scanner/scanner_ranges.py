@@ -659,9 +659,9 @@ def message_ranges_en_cours(lignes: list[dict], maintenant: pd.Timestamp, titre:
             blocs.append("\n".join([f"**{ut}**"] + [
                 f"{ln['actif'].replace('/USD', '')} · haut {_p(ln['haut'])}{_d(ln, 'haut')} · "
                 f"bas {_p(ln['bas'])}{_d(ln, 'bas')} · cours {_p(ln['cours'])} · "
-                f"📉{etat(ln, 'haut')} 📈{etat(ln, 'bas')}" for ln in du_ut]))
-    blocs.append("📉 touches en haut · 📈 touches en bas · 🔔 2 touches + retour au milieu · "
-                 "⏳ touche en cours, retour au milieu attendu")
+                f"touches haut {etat(ln, 'haut')} / bas {etat(ln, 'bas')}" for ln in du_ut]))
+    blocs.append("touches haut / bas = nombre de fois où le prix a touché le haut / le bas du range\n"
+                 "🔔 2 touches + retour au milieu (alerte) · ⏳ touche en cours, retour au milieu attendu")
     return f"{titre} ({len(vivants)})", "\n\n".join(blocs)
 
 
