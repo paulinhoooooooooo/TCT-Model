@@ -68,10 +68,10 @@ def test_pas_d_alerte_sans_retour_au_milieu():
 
 
 def test_cloture_au_dela_de_moins_0_3_tue_le_range():
-    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR + SORTIE)
-    rng = mr.detecter_ranges(df, mouvement_min=None)[-1]
+    # range 99,8 - 120,2 validé, puis une bougie clôture à 127 (> -0,3 = 126,32) : range mort
+    df = barres(BAISSE + HAUSSE + REPLI + [127])
+    (rng,) = mr.detecter_ranges(df, mouvement_min=None)
     assert rng.mort == len(df) - 1 and rng.sens_mort == "haut"
-    assert rng.cotes["haut"].alerte is not None    # l'alerte avait eu lieu avant
 
 
 def _avec_bougie(df, o, c, h, l):
@@ -247,3 +247,11 @@ def test_dans_une_tendance_il_faut_un_nouveau_gros_mouvement():
     df = barres(OSCILLATIONS + GROSSE_BAISSE + rallye + repli + poussee + repli2)
     ranges = mr.detecter_ranges(df)
     assert len(ranges) == 1 and ranges[0].mort is not None and ranges[0].haut0 == pytest.approx(150.2)
+
+
+def test_la_3e_touche_termine_le_modele():
+    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR + [113, 117, 121, 122, 118, 114, 110])
+    rng = mr.detecter_ranges(df, mouvement_min=None)[0]
+    assert rng.cotes["haut"].touches == 3 and rng.cotes["haut"].alerte is not None
+    assert rng.mort is not None and rng.sens_mort == "3 touches haut"   # plus de 4e, 5e… touche
+    assert rng.mort == len(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR) + 2   # bougie de la 3e touche

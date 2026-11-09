@@ -82,6 +82,8 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
   - le **niveau de liquidité** ;
   - le haut (ou le bas) du range, ou au-delà, ce qui décale le range.
 - **ALERTE** : 2e touche, puis retour au milieu, sans que le range soit mort entre-temps.
+- **3e touche : le modèle est complet** et le range s'arrête (le prix doit partir de l'autre côté).
+  On attend ensuite le gros mouvement suivant.
 
 ### 5. La zone d'offre / de demande
 On cherche la zone de la 1re touche en partant de l'unité de temps du range, puis en descendant

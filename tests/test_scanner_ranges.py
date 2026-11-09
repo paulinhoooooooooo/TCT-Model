@@ -101,7 +101,8 @@ def test_rapport_et_notification():
     titre, corps = sr.message_notification(nouvelles, "https://exemple/rapport")
     assert titre == "Ranges : 1 modèle à 2 touches"
     assert "**D**" in corps
-    assert "📉 JNJ distribution (après baisse −28 %) · haut 282,00 (30/10/26) · milieu 254,20 · bas 226,40 (22/06/26)" in corps
+    assert "JNJ · distribution · haut 30/10/26 · bas 22/06/26 · après baisse −28 %" in corps
+    assert "282" not in corps                                         # plus de prix dans la notification
     assert "https://exemple/rapport" in corps
     beaucoup = [dict(nouvelles[0], actif=f"X{i}") for i in range(70)]
     titre, corps = sr.message_notification(beaucoup, None)
@@ -136,5 +137,6 @@ def test_message_ranges_en_cours():
     attente = ligne(actif="AAPL", ut="4h", touches=2, arme=False)
     titre, corps = sr.message_ranges_en_cours([al, attente, ligne(actif="MSFT", vivant=False)], MAINTENANT)
     assert titre == "Ranges en cours (2)"
-    assert "JNJ · haut 282,00 (30/10/26) · bas 226,40 (22/06/26) · cours 276,20 · touches haut 🔔2 / bas 1" in corps
-    assert "AAPL · haut" in corps and "touches haut ⏳2" in corps and "MSFT" not in corps
+    assert "JNJ · distribution · haut 30/10/26 · bas 22/06/26 · touches haut 🔔2 / bas 1" in corps
+    assert "AAPL · distribution" in corps and "touches haut ⏳2" in corps and "MSFT" not in corps
+    assert "276" not in corps

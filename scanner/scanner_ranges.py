@@ -530,6 +530,17 @@ def _d(ln: dict, cote: str) -> str:
     return f" ({quand})" if isinstance(quand, str) and quand else ""
 
 
+def _dates(ln: dict) -> str:
+    """« haut 06/11/26 04h00 · bas 06/11/26 20h00 » : bougies du haut et du bas du range."""
+    return f"haut {ln.get('haut_date') or '?'} · bas {ln.get('bas_date') or '?'}"
+
+
+def modele_du_range(ln: dict) -> str:
+    """Distribution si le haut a plus de touches que le bas, accumulation dans le cas inverse."""
+    th, tb = ln["haut_touches"], ln["bas_touches"]
+    return "distribution" if th > tb else "accumulation" if tb > th else "à définir"
+
+
 def ligne_tableau(ln: dict, cote: str) -> str:
     icone = "📉" if cote == "haut" else "📈"
     pos = ln["position"]
@@ -625,11 +636,9 @@ def message_notification(nouvelles: list[dict], lien: Optional[str], max_lignes:
         for a in du_ut:
             if montrees == max_lignes:
                 break
-            icone = "📉" if a["cote"] == "haut" else "📈"
             apres = _mouvement_txt(a, court=True)
-            lignes.append(f"{icone} {a['actif']} {a['modele']}{' (' + apres + ')' if apres else ''} · "
-                          f"haut {_p(a['haut'])}{_d(a, 'haut')} · milieu {_p(a['milieu'])} · "
-                          f"bas {_p(a['bas'])}{_d(a, 'bas')}")
+            lignes.append(f"{a['actif'].replace('/USD', '')} · {a['modele']} · {_dates(a)}"
+                          f"{' · ' + apres if apres else ''}")
             montrees += 1
         blocs.append("\n".join(lignes))
     if len(nouvelles) > montrees:
@@ -657,10 +666,10 @@ def message_ranges_en_cours(lignes: list[dict], maintenant: pd.Timestamp, titre:
         du_ut = sorted((ln for ln in vivants if ln["ut"] == ut), key=lambda ln: ln["actif"])
         if du_ut:
             blocs.append("\n".join([f"**{ut}**"] + [
-                f"{ln['actif'].replace('/USD', '')} · haut {_p(ln['haut'])}{_d(ln, 'haut')} · "
-                f"bas {_p(ln['bas'])}{_d(ln, 'bas')} · cours {_p(ln['cours'])} · "
+                f"{ln['actif'].replace('/USD', '')} · {modele_du_range(ln)} · {_dates(ln)} · "
                 f"touches haut {etat(ln, 'haut')} / bas {etat(ln, 'bas')}" for ln in du_ut]))
-    blocs.append("touches haut / bas = nombre de fois où le prix a touché le haut / le bas du range\n"
+    blocs.append("Distribution : plus de touches en haut · accumulation : plus de touches en bas "
+                 "(modèle complet à la 3e touche)\n"
                  "🔔 2 touches + retour au milieu (alerte) · ⏳ touche en cours, retour au milieu attendu")
     return f"{titre} ({len(vivants)})", "\n\n".join(blocs)
 
