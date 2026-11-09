@@ -534,7 +534,7 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
         "",
         f"_Mis à jour le {maintenant.tz_convert('Europe/Paris').strftime('%d/%m/%Y à %H h %M')} (Paris) — "
         f"{n_actifs} actifs (S&P 500 + cryptos), ranges en W, D et 4h : premier range après un gros mouvement "
-        f"(au moins 3 fois un mouvement habituel). Données Alpaca : actions ajustées des "
+        f"(au moins 3 fois un mouvement habituel), range de départ d'au moins 10 %. Données Alpaca : actions ajustées des "
         f"dividendes, séance de New York ; seules les bougies terminées comptent._",
         "",
         f"> {AVERTISSEMENT}",

@@ -17,6 +17,8 @@ Range
     mouvement pour former le range suivant. Il part du point où le gros mouvement se
     termine (1 après une baisse, 0 après une hausse) et va jusqu'à l'extrême de la première réaction.
     Niveaux du retracement de Fibonacci : 0 = haut, 1 = bas, 0,5 = milieu, extensions -0,3 et 1,3.
+  * Le range de départ doit faire au moins 10 % de rendement entre son bas et son haut (haut / bas - 1).
+    Plus petit, il n'est pas validé ; il le deviendra si la réaction s'agrandit assez.
   * Le range n'est validé que si le prix revient au 0,5 après l'extrême de la réaction. Pendant le
     repli, un petit creux (ou sommet) intermédiaire ne change rien ; si la réaction repart plus loin
     que son extrême, le range s'agrandit (il garde son point de départ).
@@ -66,6 +68,7 @@ TOUCHES_ALERTE = 2       # alerte à la 2e touche suivie d'un retour au milieu
 MOUVEMENT_MIN = 3.0      # gros mouvement : au moins 3 fois un mouvement habituel
 NB_MOUVEMENTS = 20       # mouvement habituel : médiane des 20 derniers mouvements du Zig Zag
 RECUL_MAX = 250          # bougies : recul maximal pour trouver le début d'un gros mouvement
+RANGE_MIN = 0.10         # range de départ : au moins 10 % de rendement entre son bas et son haut
 
 CASCADES = {
     "W": ["W", "D", "4h", "1h", "30m", "15m", "5m"],
@@ -231,12 +234,14 @@ def mouvement_vers(pivots: list[Pivot], k: int, h: np.ndarray, l: np.ndarray,
 def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                     seuils: Optional[Callable[[RangeTCT], dict]] = None,
                     mouvement_min: Optional[float] = MOUVEMENT_MIN,
+                    range_min: Optional[float] = RANGE_MIN,
                     recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None
                     ) -> list[RangeTCT]:
     """Ranges successifs de la série (le dernier peut être encore vivant).
 
     `mouvement_min` : seuls les premiers ranges après un mouvement d'au moins `mouvement_min` fois un
     mouvement habituel sont formés ; None : un range peut naître de n'importe quel mouvement.
+    `range_min` : rendement minimal entre le bas et le haut du range de départ (0,10 = 10 %) ; None : aucun.
     `seuils(range)` (facultatif) renvoie {"haut": Seuil, "bas": Seuil} pour un range ; sans lui, une
     touche n'a lieu qu'au haut ou au bas du range. `recalcul(cote, barre_extreme, barre_milieu, haut,
     bas)` (facultatif) recalcule la zone et la liquidité d'un côté quand son extrême s'est décalé."""
@@ -291,7 +296,9 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                 cand = nouveau
                 scan, milieu_j, perime = cand[1].barre + 1, None, False
 
-        if cand is not None and milieu_j is None and not perime:
+        trop_petit = (cand is not None and range_min is not None
+                      and max(cand[0].prix, cand[1].prix) / min(cand[0].prix, cand[1].prix) - 1 < range_min)
+        if cand is not None and milieu_j is None and not perime and not trop_petit:
             a, b = cand
             mid = (a.prix + b.prix) / 2
             while scan <= i:

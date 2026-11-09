@@ -48,9 +48,8 @@ def test_zigzag_bougie_interieure_ignoree():
 
 def test_range_valide_touches_et_alerte():
     df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR)
-    premier, rng = mr.detecter_ranges(df, mouvement_min=None)
-    # le tout premier mouvement (105,2 -> 99,8) forme un petit range, tué par la hausse
-    assert premier.mort is not None and premier.sens_mort == "haut"
+    # le tout premier mouvement (105,2 -> 99,8 : 5,4 %) est sous les 10 % : pas de range
+    (rng,) = mr.detecter_ranges(df, mouvement_min=None)
     assert (rng.a.prix, rng.b.prix) == (pytest.approx(99.8), pytest.approx(120.2))
     assert rng.validation == 20                    # clôture 110, mèche 109,8 <= milieu 110
     assert rng.vivant
@@ -162,36 +161,47 @@ def test_liquidite_trop_basse_on_descend():
 
 # --- Premier range après un gros mouvement --------------------------------------------------------
 
-OSCILLATIONS = [130, 131, 132, 131, 130, 131, 132, 131, 130, 131, 132, 131, 130, 131, 132, 131, 130]
-GROSSE_BAISSE = [128, 125, 122, 119, 116, 113, 110, 107, 104, 101]      # 132,2 -> 100,8 : ≈ 15 fois
-REACTION = [102, 104, 106, 104, 103]       # réaction (100,8 -> 106,2 : < 3 fois) puis retour au milieu
+OSCILLATIONS = [130, 133, 136, 133, 130, 133, 136, 133, 130, 133, 136, 133, 130, 133, 136, 133, 130]  # 6,4
+GROSSE_BAISSE = [127, 124, 121, 118, 115, 112, 109, 106, 103, 100]      # 136,2 -> 99,8 : ≈ 5,7 fois
+REACTION = [103, 106, 109, 112, 109, 106, 105]   # 99,8 -> 112,2 : +12,4 % (< 3 fois), puis retour au milieu
 # (une réaction elle-même énorme serait un nouveau gros mouvement : le range partirait de son sommet)
 
 
 def test_mouvement_en_plusieurs_vagues_mesure_depuis_l_extreme():
     # baisse en deux vagues avec un rebond au milieu : le mouvement part du plus haut avant la baisse
-    df = barres(OSCILLATIONS + [128, 124, 120, 122, 124, 120, 116, 112, 108, 104, 106, 108])
+    df = barres(OSCILLATIONS + [127, 122, 117, 120, 123, 118, 113, 108, 103, 100, 103, 106])
     h, l, c = (df[k].to_numpy(float) for k in ("high", "low", "close"))
     piv = zigzag(h, l, c)
     k = max(i for i, p in enumerate(piv) if p.type == "bas")
     mv = mr.mouvement_vers(piv, k, h, l)
-    assert mv.prix_debut == pytest.approx(132.2) and mv.prix_fin == pytest.approx(103.8)
-    assert mv.fois >= 3 and mv.pourcent < -20
+    assert mv.prix_debut == pytest.approx(136.2) and mv.prix_fin == pytest.approx(99.8)
+    assert mv.fois >= 3 and mv.pourcent < -25
 
 
 def test_premier_range_apres_un_gros_mouvement():
     df = barres(OSCILLATIONS + GROSSE_BAISSE + REACTION)
     (rng,) = mr.detecter_ranges(df)
-    assert rng.mouvement.prix_debut == pytest.approx(132.2)
+    assert rng.mouvement.prix_debut == pytest.approx(136.2)
     assert rng.a.prix == pytest.approx(rng.mouvement.prix_fin)          # le range part de la fin du mouvement
-    assert rng.a.type == "bas" and rng.b.prix == pytest.approx(106.2)    # jusqu'au haut de la réaction
-    # sans gros mouvement, les petites oscillations ne forment aucun range
+    assert rng.a.type == "bas" and rng.b.prix == pytest.approx(112.2)    # jusqu'au haut de la réaction
+    # sans gros mouvement, les oscillations ne forment aucun range
     assert mr.detecter_ranges(barres(OSCILLATIONS + OSCILLATIONS)) == []
+
+
+def test_range_de_depart_d_au_moins_10_pourcent():
+    petite = [102, 104, 106, 108, 105, 103, 102]                        # 99,8 -> 108,2 : +8,4 %
+    df = barres(OSCILLATIONS + GROSSE_BAISSE + petite)
+    assert mr.detecter_ranges(df) == []
+    assert len(mr.detecter_ranges(df, range_min=None)) == 1             # sans la condition, il existait
+    # la réaction repart plus haut (113,2 : +13,4 %) puis revient au milieu : le range est validé
+    df = barres(OSCILLATIONS + GROSSE_BAISSE + petite + [105, 108, 111, 113, 110, 107, 106])
+    (rng,) = mr.detecter_ranges(df)
+    assert (rng.bas0, rng.haut0) == (pytest.approx(99.8), pytest.approx(113.2))
 
 
 def test_un_seul_range_par_gros_mouvement():
     # après la mort du premier range, il faut un nouveau gros mouvement
-    df = barres(OSCILLATIONS + GROSSE_BAISSE + REACTION + [106, 110, 114, 112, 110, 112, 114, 112, 110])
+    df = barres(OSCILLATIONS + GROSSE_BAISSE + REACTION + [108, 112, 116, 120, 118, 116, 118, 120, 118, 116])
     ranges = mr.detecter_ranges(df)
     assert ranges[0].mort is not None and ranges[0].sens_mort == "haut"
     assert all(r.mouvement is not None and r.mouvement.fois >= mr.MOUVEMENT_MIN for r in ranges)
@@ -215,11 +225,12 @@ def test_zone_et_liquidite_recalculees_sur_le_nouveau_haut():
 
 
 def test_dans_une_tendance_il_faut_un_nouveau_gros_mouvement():
-    # hausse énorme -> range -> petite poussée qui tue le range -> nouveau range : le 2e ne compte pas,
-    # car depuis la mort du 1er la poussée n'est pas un gros mouvement (même si la tendance l'est)
-    hausse = [100 + 3 * i for i in range(1, 12)]                      # 103 -> 133
-    df = barres(OSCILLATIONS[:-1] + [128, 125, 122, 119, 116, 113, 110, 107, 104, 101] + hausse
-                + [131, 129, 127, 129, 131, 133, 136, 139, 137, 135, 136, 138, 136, 134])
+    # baisse puis hausse énorme -> 1er range -> poussée qui le tue -> nouveau sommet et nouveau range :
+    # le 2e ne compte pas, car depuis la mort du 1er la poussée n'est pas un gros mouvement
+    rallye = list(range(103, 149, 3)) + [150]                           # 99,8 -> 150,2
+    repli = [147, 144, 141, 138, 135, 138, 141, 143]                   # 150,2 -> 134,8 : 11,4 %, milieu
+    poussee = [146, 149, 152, 156, 159, 162, 165, 168]                 # tue le range, sommet 168,2
+    repli2 = [165, 162, 159, 156, 153, 151, 154, 157, 160, 161]        # 168,2 -> 150,8 : 11,5 %, milieu
+    df = barres(OSCILLATIONS + GROSSE_BAISSE + rallye + repli + poussee + repli2)
     ranges = mr.detecter_ranges(df)
-    # sans la mesure depuis la mort du range, un 2e range (139,2 -> 134,8) reprenait la hausse depuis 100,8
-    assert len(ranges) == 1 and ranges[0].mort is not None
+    assert len(ranges) == 1 and ranges[0].mort is not None and ranges[0].haut0 == pytest.approx(150.2)

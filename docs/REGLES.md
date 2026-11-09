@@ -51,6 +51,9 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
 - **Seul le premier range après un gros mouvement est suivi.** Le range part du point où le gros
   mouvement se termine : le 1 après une baisse, le 0 après une hausse. Il va jusqu'à l'extrême de la
   première réaction. Le retracement de Fibonacci donne 0 (haut), 0,5 (milieu), 1 (bas), -0,3 et 1,3.
+- **Taille minimale** : le range de départ doit faire au moins **10 %** de rendement entre son bas et
+  son haut (haut ÷ bas − 1). Plus petit, il n'est pas validé ; il le deviendra si la réaction repart
+  plus loin et atteint les 10 %.
 - **Validation** : le prix doit revenir au 0,5 (une mèche suffit) après l'extrême de la réaction.
   Sinon le range n'existe pas.
 - **Pendant le repli**, un petit creux (ou sommet) intermédiaire ne change rien. Si la réaction repart
@@ -118,6 +121,7 @@ rapport indique où il a été trouvé.
 | Quels ranges | Le premier range après un gros mouvement, qui arrive juste avant le range |
 | Gros mouvement | Au moins 3 fois un mouvement habituel de l'actif |
 | Durée maximale | Aucune (tu juges sur les alertes) |
+| Taille du range de départ | Au moins 10 % entre son bas et son haut |
 | 1re touche | Le haut et le bas du range comptent ; les deux côtés sont suivis |
 | Décalage | Décaler sur la mèche et recalculer tous les niveaux |
 | Mèche « importante » | Au moins 40 % de la hauteur de la bougie |
