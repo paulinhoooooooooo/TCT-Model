@@ -131,13 +131,22 @@ def univers_crypto(http: Optional[ap.Http] = None, n: int = NB_CRYPTOS) -> list[
 # Barres : téléchargement et agrégation
 # =============================================================================
 
+MECHE_ABERRANTE = 3.0      # mèche plus de 3 fois au-delà du corps : cours erroné (vu sur SHIB chez Alpaca)
+
+
 def _cadre(rows: list[dict]) -> pd.DataFrame:
+    """Barres Alpaca -> [t, open, high, low, close]. Les mèches aberrantes (plus haut au-delà de 3 fois le
+    haut du corps, plus bas en deçà du tiers du bas du corps) sont ramenées au corps : ce sont des cours
+    erronés (ex. SHIB/USD fin février 2024, plus haut à 0,00386 pour un cours de 0,00002)."""
     if not rows:
         return pd.DataFrame(columns=["t", "open", "high", "low", "close"])
     df = pd.DataFrame(rows)
-    return pd.DataFrame({"t": pd.to_datetime(df["t"], utc=True), "open": df["o"].astype(float),
-                         "high": df["h"].astype(float), "low": df["l"].astype(float),
-                         "close": df["c"].astype(float)}).sort_values("t", ignore_index=True)
+    o, c = df["o"].astype(float), df["c"].astype(float)
+    haut_corps, bas_corps = np.maximum(o, c), np.minimum(o, c)
+    high = df["h"].astype(float).where(df["h"] <= MECHE_ABERRANTE * haut_corps, haut_corps)
+    low = df["l"].astype(float).where(df["l"] >= bas_corps / MECHE_ABERRANTE, bas_corps)
+    return pd.DataFrame({"t": pd.to_datetime(df["t"], utc=True), "open": o, "high": high, "low": low,
+                         "close": c}).sort_values("t", ignore_index=True)
 
 
 def crypto_query(http: ap.Http, symbols: list[str], params: dict) -> dict[str, list[dict]]:

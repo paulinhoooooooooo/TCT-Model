@@ -110,3 +110,13 @@ def test_rapport_et_notification():
 def test_prix_lisibles():
     assert sr._p(126262.032) == "126 262,03"
     assert sr._p(0.00001234) == "0,00001234"
+
+
+def test_meches_aberrantes_ramenees_au_corps():
+    rows = [{"t": "2024-03-01T00:00:00Z", "o": 0.000013, "h": 0.003858, "l": 0.000012, "c": 0.000017},
+            {"t": "2024-03-02T00:00:00Z", "o": 20.0, "h": 21.0, "l": 5.0, "c": 19.0},
+            {"t": "2024-03-03T00:00:00Z", "o": 20.0, "h": 24.0, "l": 9.0, "c": 21.0}]
+    df = sr._cadre(rows)
+    assert df["high"].iloc[0] == 0.000017          # plus haut 227 fois au-dessus du corps : erroné
+    assert df["low"].iloc[1] == 19.0               # plus bas 3,8 fois sous le corps : erroné
+    assert (df["high"].iloc[2], df["low"].iloc[2]) == (24.0, 9.0)   # grandes mèches réelles gardées
