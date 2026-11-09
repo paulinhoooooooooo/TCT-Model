@@ -1,6 +1,6 @@
 //@version=6
 // Zig Zag "2 bougies"
-// - Bougie verte = clôture > clôture précédente (rendement positif), rouge = clôture < clôture précédente.
+// - Bougie verte = rendement >= 0,00 % (arrondi à 2 décimales), rouge = rendement négatif.
 // - Sommet validé par N bougies rouges consécutives après une phase haussière (N = 2 par défaut),
 //   même s'il y a eu d'autres bougies entre-temps. Creux validé par N bougies vertes consécutives.
 // - Le pivot suivant se cherche à partir des N bougies qui ont validé le pivot précédent.
@@ -25,7 +25,9 @@ debug         = input.bool(false, "Mode diagnostic")
 dernier = modePivot == "Dernière bougie de la séquence"
 
 // ── Couleur des bougies = rendement ───────────────────────
-couleurBougie = close > close[1] ? 1 : close < close[1] ? -1 : 0
+// Rendement arrondi à 2 décimales (comme TradingView) : 0,00 % ou plus = verte, négatif = rouge
+rendement     = (close - close[1]) / close[1] * 100
+couleurBougie = math.round(rendement, 2) >= 0 ? 1 : -1
 
 // ── Bougies intérieures et englobantes (même couleur que la bougie mère) ──
 var float mereHaut    = na

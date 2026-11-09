@@ -29,6 +29,8 @@ Résultats dans `outputs/ranges/` :
 
 ### 1. Les hauts et les bas
 Le scanner utilise ton Zig Zag « 2 bougies » avec ses réglages par défaut :
+- bougie **verte** si son rendement (clôture ÷ clôture précédente − 1), arrondi à 2 décimales, vaut
+  0,00 % ou plus ; **rouge** s'il est négatif (pas de bougie neutre) ;
 - 2 bougies consécutives pour valider ;
 - pivot au plus haut ou au plus bas de la phase, sur les mèches ;
 - bougies intérieures ou englobées de même couleur ignorées.

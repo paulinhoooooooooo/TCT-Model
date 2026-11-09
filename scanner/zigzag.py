@@ -4,7 +4,8 @@ zigzag.py — Zig Zag « 2 bougies » (traduction fidèle de l'indicateur Pine d
 =====================================================================================
 
 Règles (identiques à tradingview/zigzag_2_bougies.pine) :
-  * bougie verte = clôture > clôture précédente, rouge = clôture < clôture précédente ;
+  * bougie verte = rendement (clôture / clôture précédente - 1, en %) arrondi à 2 décimales >= 0,00 %,
+    rouge = rendement négatif (il n'y a plus de bougie neutre) ;
   * sommet validé par N bougies rouges consécutives après une phase haussière (N = 2 par défaut),
     creux validé par N bougies vertes consécutives ;
   * le pivot est placé sur le plus haut (ou le plus bas) de la phase, sur les mèches ;
@@ -19,6 +20,7 @@ le scanner n'utilise un pivot qu'à partir de sa validation, comme sur le graphi
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
@@ -46,6 +48,17 @@ def _atr(high: np.ndarray, low: np.ndarray, close: np.ndarray, length: int = 14)
         for i in range(length, n):
             out[i] = (out[i - 1] * (length - 1) + tr[i]) / length
     return out
+
+
+def couleur_bougie(cloture_prec: float, cloture: float) -> int:
+    """1 (verte) si le rendement arrondi à 2 décimales est >= 0,00 %, -1 (rouge) sinon. Comme
+    math.round de Pine, l'arrondi se fait au plus proche, les demis vers le haut. Sans clôture précédente
+    (première bougie), Pine compare na >= 0 : faux, donc rouge."""
+    if not np.isfinite(cloture_prec) or cloture_prec == 0:
+        return -1
+    rendement = (cloture - cloture_prec) / cloture_prec * 100
+    arrondi = math.floor(rendement * 100 + 0.5) / 100
+    return 1 if arrondi >= 0 else -1
 
 
 def zigzag(high: Sequence[float], low: Sequence[float], close: Sequence[float],
@@ -82,10 +95,7 @@ def zigzag(high: Sequence[float], low: Sequence[float], close: Sequence[float],
     piv_prix = piv_bar = None
 
     for i in range(n):
-        if i == 0:
-            couleur = 0
-        else:
-            couleur = 1 if close[i] > close[i - 1] else (-1 if close[i] < close[i - 1] else 0)
+        couleur = couleur_bougie(close[i - 1] if i > 0 else np.nan, close[i])
 
         meme_couleur = couleur != 0 and couleur == mere_couleur
         dans_mere = mere_haut is not None and high[i] <= mere_haut and low[i] >= mere_bas

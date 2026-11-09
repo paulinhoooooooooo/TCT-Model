@@ -255,3 +255,12 @@ def test_la_3e_touche_termine_le_modele():
     assert rng.cotes["haut"].touches == 3 and rng.cotes["haut"].alerte is not None
     assert rng.mort is not None and rng.sens_mort == "3 touches haut"   # plus de 4e, 5e… touche
     assert rng.mort == len(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR) + 2   # bougie de la 3e touche
+
+
+def test_couleur_des_bougies_rendement_arrondi():
+    from zigzag import couleur_bougie
+    assert couleur_bougie(100.0, 100.0) == 1            # 0,00 % : verte
+    assert couleur_bougie(100.0, 99.996) == 1           # -0,004 % arrondi à -0,00 % : verte
+    assert couleur_bougie(100.0, 99.994) == -1          # -0,006 % arrondi à -0,01 % : rouge
+    assert couleur_bougie(100.0, 100.5) == 1 and couleur_bougie(100.0, 99.0) == -1
+    assert couleur_bougie(float("nan"), 100.0) == -1    # première bougie : rouge, comme dans Pine
