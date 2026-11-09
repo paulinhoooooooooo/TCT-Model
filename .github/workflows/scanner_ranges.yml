@@ -56,6 +56,18 @@ jobs:
           python-version: "3.11"
           cache: pip
 
+      - name: Secrets présents
+        if: steps.etat.outputs.fait != 'oui'
+        run: |
+          manque=""
+          [ -n "$ALPACA_API_KEY_ID" ] || manque="$manque ALPACA_API_KEY_ID"
+          [ -n "$ALPACA_API_SECRET_KEY" ] || manque="$manque ALPACA_API_SECRET_KEY"
+          [ -n "$NTFY_TOPIC" ] || manque="$manque NTFY_TOPIC"
+          if [ -n "$manque" ]; then
+            echo "::error::Secrets absents :$manque (Settings → Secrets and variables → Actions)"
+            exit 1
+          fi
+
       - name: Dépendances
         if: steps.etat.outputs.fait != 'oui'
         run: pip install -q -r requirements.txt

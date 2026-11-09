@@ -115,9 +115,11 @@ def univers_crypto(http: Optional[ap.Http] = None, n: int = NB_CRYPTOS) -> list[
     except Exception as err:  # noqa: BLE001
         print(f"Crypto : classement CoinGecko indisponible ({err}), liste de secours.", file=sys.stderr)
         classement = CRYPTOS_SECOURS
+    if disponibles is None:
+        disponibles = set(CRYPTOS_SECOURS)   # paires dont on sait qu'Alpaca les cote
     out = []
     for s in classement:
-        if s in STABLES or s in out or (disponibles is not None and s not in disponibles):
+        if s in STABLES or s in out or s not in disponibles:
             continue
         out.append(s)
         if len(out) == n:
