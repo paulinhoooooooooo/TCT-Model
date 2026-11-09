@@ -24,9 +24,10 @@ Range
     que son extrême, le range s'agrandit (il garde son point de départ).
   * Une fois validé, le range est gardé jusqu'à sa mort : les petits mouvements intérieurs ne créent
     pas de nouveau range. Après sa mort, on attend le gros mouvement suivant.
-  * Une mèche ou une clôture au-delà du haut (ou du bas) décale le haut (ou le bas) sur cette mèche,
-    tant que la clôture reste en deçà de -0,3 (ou de 1,3) ; tous les niveaux sont alors recalculés.
-  * Une clôture au-delà de -0,3 ou de 1,3 tue le range.
+  * Zone de déviation : entre 0 et -0,3 (au-dessus du haut) et entre 1 et 1,3 (sous le bas). Une
+    clôture au-delà de -0,3 ou de 1,3 tue le range. Tant que le prix est en déviation, le range ne bouge
+    pas ; quand une bougie clôture de nouveau dans le range, le haut (ou le bas) est étendu au point
+    extrême atteint pendant la déviation et tous les niveaux sont recalculés.
 
 Touches
   * Le haut et le bas qui forment le range sont la 1re touche de chaque côté ; les deux côtés sont
@@ -354,30 +355,29 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     mort = sens = None
     barre_extreme = {k: rng.cote_extreme(k).barre for k in COTES}   # bougie du haut / du bas actuel
     a_recalculer = {k: False for k in COTES}
-    # Limites -0,3 / 1,3 : celles du range tel qu'il était avant la sortie en cours. Pendant une sortie
-    # au-delà du haut (ou du bas), le haut suit les mèches mais la limite ne s'éloigne pas avec lui,
-    # sinon une tendance qui monte bougie après bougie ne tuerait jamais le range. Elle est recalculée
-    # sur le nouveau haut au retour au milieu.
-    lim_haut = haut + EXTENSION * (haut - bas)
-    lim_bas = bas - EXTENSION * (haut - bas)
+    # Zone de déviation (entre 0 et -0,3, ou entre 1 et 1,3) : le range ne bouge pas tant que le prix
+    # n'est pas revenu dedans. Clôture au-delà de -0,3 (ou 1,3) : range mort. Clôture revenue dans le
+    # range : le haut (ou le bas) est étendu au point extrême atteint pendant la déviation.
+    deviation = {"haut": None, "bas": None}          # (prix extrême, bougie) de la déviation en cours
     for i in range(rng.milieu_atteint + 1, len(c)):
-        if c[i] > lim_haut or c[i] < lim_bas:
-            mort, sens = i, ("haut" if c[i] > lim_haut else "bas")
+        hauteur = haut - bas
+        if c[i] > haut + EXTENSION * hauteur or c[i] < bas - EXTENSION * hauteur:
+            mort, sens = i, ("haut" if c[i] > haut else "bas")
             ev.append({"type": "mort", "barre": i, "cote": sens})
             break
-        if h[i] > haut:
-            haut = h[i]
-            barre_extreme["haut"], a_recalculer["haut"] = i, True
+        if h[i] > haut and (deviation["haut"] is None or h[i] > deviation["haut"][0]):
+            deviation["haut"] = (h[i], i)
+        if l[i] < bas and (deviation["bas"] is None or l[i] < deviation["bas"][0]):
+            deviation["bas"] = (l[i], i)
+        if deviation["haut"] is not None and c[i] <= haut:      # retour dans le range : extension
+            haut, barre_extreme["haut"] = deviation["haut"]
+            a_recalculer["haut"], deviation["haut"] = True, None
             ev.append({"type": "decalage", "barre": i, "cote": "haut", "prix": haut})
-        if l[i] < bas:
-            bas = l[i]
-            barre_extreme["bas"], a_recalculer["bas"] = i, True
+        if deviation["bas"] is not None and c[i] >= bas:
+            bas, barre_extreme["bas"] = deviation["bas"]
+            a_recalculer["bas"], deviation["bas"] = True, None
             ev.append({"type": "decalage", "barre": i, "cote": "bas", "prix": bas})
         mid = (haut + bas) / 2
-        if l[i] <= mid:                     # pas (ou plus) de sortie par le haut
-            lim_haut = haut + EXTENSION * (haut - bas)
-        if h[i] >= mid:                     # pas (ou plus) de sortie par le bas
-            lim_bas = bas - EXTENSION * (haut - bas)
         for k in COTES:
             s = cotes[k]
             extreme = haut if k == "haut" else bas

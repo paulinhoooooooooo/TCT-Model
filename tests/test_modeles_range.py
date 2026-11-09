@@ -74,15 +74,28 @@ def test_cloture_au_dela_de_moins_0_3_tue_le_range():
     assert rng.cotes["haut"].alerte is not None    # l'alerte avait eu lieu avant
 
 
-def test_meche_au_dela_de_moins_0_3_mais_cloture_dedans_reste_valide():
-    # range 99,8 - 120,2 : -0,3 = 126,32 ; mèche à 128 mais clôture à 121
-    df = barres(BAISSE + HAUSSE + REPLI + [111, 113, 115, 117, 119])
-    meche = pd.DataFrame([{"start": df.start.iloc[-1] + pd.Timedelta(days=1),
-                           "end": df.start.iloc[-1] + pd.Timedelta(days=2),
-                           "open": 119, "close": 121, "high": 128, "low": 118.8}])
-    df = pd.concat([df, meche], ignore_index=True)
-    rng = mr.detecter_ranges(df, mouvement_min=None)[-1]
-    assert rng.vivant and rng.haut == 128 and rng.cotes["haut"].touches == 2
+def _avec_bougie(df, o, c, h, l):
+    t = df.start.iloc[-1] + pd.Timedelta(days=1)
+    ligne = pd.DataFrame([{"start": t, "end": t + pd.Timedelta(days=1), "open": o, "close": c, "high": h, "low": l}])
+    return pd.concat([df, ligne], ignore_index=True)
+
+
+def test_deviation_etend_le_range_seulement_au_retour_dans_le_range():
+    # range 99,8 - 120,2 : -0,3 = 126,32 ; mèche à 128 mais clôture à 121 (zone de déviation)
+    df = _avec_bougie(barres(BAISSE + HAUSSE + REPLI + [111, 113, 115, 117, 119]), 119, 121, 128, 118.8)
+    (rng,) = mr.detecter_ranges(df, mouvement_min=None)
+    assert rng.vivant and rng.haut == pytest.approx(120.2)        # toujours en déviation : pas d'extension
+    assert rng.cotes["haut"].touches == 2
+    df = _avec_bougie(df, 121, 119, 121.2, 118.8)                   # clôture revenue dans le range
+    (rng,) = mr.detecter_ranges(df, mouvement_min=None)
+    assert rng.vivant and rng.haut == 128                           # étendu au point de la déviation
+
+
+def test_cloture_au_dela_de_la_deviation_tue_le_range_sans_l_etendre():
+    df = _avec_bougie(barres(BAISSE + HAUSSE + REPLI + [111, 113, 115, 117, 119]), 119, 121, 128, 118.8)
+    df = _avec_bougie(df, 121, 127, 127.2, 120.8)                   # clôture 127 > -0,3 (126,32)
+    (rng,) = mr.detecter_ranges(df, mouvement_min=None)
+    assert rng.mort == len(df) - 1 and rng.sens_mort == "haut" and rng.haut == pytest.approx(120.2)
 
 
 def test_une_tendance_tue_le_range_meme_si_le_haut_se_decale():

@@ -66,11 +66,11 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
   sommet ne compte pas comme la fin du même gros mouvement, il faut un nouveau gros mouvement.
 - Exemple LMT en D : premier range du bas du 06/05 (494,00) au haut de la réaction du 11/06 (547,60),
   validé le 18/06 au retour au milieu.
-- **Décalage** :
-  - une mèche ou une clôture entre 0 et -0,3 déplace le haut sur cette mèche, et le 0,5 est recalculé ;
-  - une mèche au-delà de -0,3 avec une clôture revenue en dessous : le range reste valide et le haut
-    se décale aussi ;
-  - même chose en bas entre 1 et 1,3.
+- **Zone de déviation** : entre 0 et -0,3 au-dessus du haut, entre 1 et 1,3 sous le bas.
+  - Tant que le prix est en déviation, le range **ne bouge pas**.
+  - Quand une bougie **clôture de nouveau dans le range**, le haut (ou le bas) est étendu au point
+    extrême atteint pendant la déviation, et tous les niveaux sont recalculés.
+  - Une mèche au-delà de -0,3 avec une clôture qui reste en deçà ne tue pas le range.
 - **Mort** : une clôture au-delà de -0,3 ou de 1,3.
 
 ### 4. Les touches
@@ -129,10 +129,8 @@ rapport indique où il a été trouvé.
 
 ## Précisions ajoutées (à valider)
 
-- **La limite -0,3 ne suit pas le haut pendant une sortie.** Quand le prix sort par le haut, le
-  haut se décale sur chaque nouvelle mèche. La limite -0,3 reste celle du range d'avant la sortie,
-  et elle est recalculée au retour au milieu. Sans cette précaution, une tendance qui monte bougie
-  après bougie élargirait le range sans fin et ne le tuerait jamais.
+- **« Revenir dans le range » = une clôture dans le range** (sous l'ancien haut, ou au-dessus de
+  l'ancien bas). Une bougie qui sort et clôture dedans étend donc le range tout de suite.
 - **Données comme ton TradingView** : actions ajustées des dividendes (ton graphique J&J l'est),
   séance de New York 9 h 30 - 16 h, barres 1h et 4h ancrées sur 9 h 30. Pour la crypto, les journées
   et les semaines commencent à 0 h UTC.
