@@ -12,13 +12,14 @@ Chaque nuit, pour le S&P 500 et les 20 premières cryptos, en hebdomadaire (W), 
      milieu (sans retour au milieu : pas d'alerte) ;
   5. écrit le rapport (Markdown + CSV) et envoie les nouvelles alertes sur le téléphone (ntfy).
 
-Données : Alpaca (clés ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY, compte d'essai gratuit).
+Données : actions Alpaca (clés ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY, compte d'essai gratuit) ;
+cryptos Binance (données publiques, sans clé).
 Actions : cours ajustés des dividendes et des divisions, séance de New York seulement (comme le
-graphique TradingView du fondateur). Crypto : paires en dollars, journées et semaines en UTC.
+graphique TradingView du fondateur). Crypto : cours Binance (paires USDT), journées et semaines en UTC.
 Seules les bougies terminées sont utilisées.
 
     python scanner/scanner_ranges.py                              # tout l'univers
-    python scanner/scanner_ranges.py --symboles JNJ,AAPL,BTC/USD  # quelques actifs
+    python scanner/scanner_ranges.py --symboles JNJ,AAPL,BTC/USDT  # quelques actifs
     python scanner/scanner_ranges.py --etat etat_ranges.json --notifier
 """
 
@@ -63,14 +64,17 @@ JOURS_ALERTE = 5           # une alerte plus ancienne n'est plus envoyée
 SUIVI_SIGNALES = 60         # jours : modèles déjà signalés encore montrés dans le rapport
 GARDE_ALERTES = 90         # jours pendant lesquels on se souvient d'une alerte envoyée
 
-ALPACA_CRYPTO = "https://data.alpaca.markets/v1beta3/crypto/us/bars"
-ALPACA_ASSETS = "https://paper-api.alpaca.markets/v2/assets"
+# Crypto : cours de Binance (paires USDT, comme les graphiques TradingView du fondateur), par l'adresse
+# publique de données de marché (sans clé). Les cours crypto d'Alpaca contenaient de fausses mèches
+# (AAVE/USD 4h : plus haut à 145,00 le 06/11/2026 04h UTC pour 131,83 chez Binance).
+BINANCE_KLINES = "https://data-api.binance.vision/api/v3/klines"
+BINANCE_PRIX = "https://data-api.binance.vision/api/v3/ticker/price"
 SP500_CSV = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 COINGECKO = "https://api.coingecko.com/api/v3/coins/markets"
 NB_CRYPTOS = 20
 STABLES = {"USDT", "USDC", "USDG", "USDS", "DAI", "USDE", "PYUSD", "FDUSD", "TUSD", "USD1", "RLUSD", "USDD",
            "USDY", "USDF", "PAXG", "XAUT", "BUIDL", "USYC", "EURC", "WBTC", "STETH", "WETH"}
-# Si CoinGecko ne répond pas : capitalisations d'octobre 2026, paires disponibles chez Alpaca
+# Si CoinGecko ne répond pas : capitalisations d'octobre 2026, paires USDT cotées par Binance
 CRYPTOS_SECOURS = ["BTC", "ETH", "XRP", "SOL", "HYPE", "DOGE", "LINK", "ADA", "BCH", "UNI", "LTC", "AVAX",
                    "SHIB", "PEPE", "AAVE", "ONDO", "DOT", "SKY", "RENDER", "ARB", "FIL", "POL", "TRUMP"]
 SP500_SECOURS = HERE / "donnees" / "sp500.txt"
@@ -98,16 +102,15 @@ def univers_actions(http: Optional[ap.Http] = None) -> list[str]:
 
 
 def univers_crypto(http: Optional[ap.Http] = None, n: int = NB_CRYPTOS) -> list[str]:
-    """Les n premières cryptos par capitalisation (hors monnaies stables), parmi les paires en dollars
-    d'Alpaca. Renvoie des symboles « BTC/USD »."""
-    http = http or ap.Http(headers={"User-Agent": "FlowFund-Research/1.0"}, retries=2)
+    """Les n premières cryptos par capitalisation (hors monnaies stables), parmi les paires USDT de
+    Binance. Renvoie des symboles « BTC/USDT »."""
+    http = http or ap.Http(headers={"User-Agent": "TCT-Model/1.0"}, retries=2)
     disponibles: Optional[set[str]] = None
     try:
-        api = ap.alpaca_http()
-        actifs = json.loads(api.get(ALPACA_ASSETS, params={"asset_class": "crypto", "status": "active"}))
-        disponibles = {a["symbol"].split("/")[0] for a in actifs if a["symbol"].endswith("/USD")}
-    except (Exception, SystemExit) as err:  # noqa: BLE001
-        print(f"Crypto : liste Alpaca indisponible ({err}).", file=sys.stderr)
+        prix = json.loads(http.get(BINANCE_PRIX))
+        disponibles = {x["symbol"][:-4] for x in prix if x["symbol"].endswith("USDT")}
+    except Exception as err:  # noqa: BLE001
+        print(f"Crypto : liste Binance indisponible ({err}).", file=sys.stderr)
     try:
         top = json.loads(http.get(COINGECKO, params={"vs_currency": "usd", "order": "market_cap_desc",
                                                       "per_page": 250, "page": 1}))
@@ -116,15 +119,15 @@ def univers_crypto(http: Optional[ap.Http] = None, n: int = NB_CRYPTOS) -> list[
         print(f"Crypto : classement CoinGecko indisponible ({err}), liste de secours.", file=sys.stderr)
         classement = CRYPTOS_SECOURS
     if disponibles is None:
-        disponibles = set(CRYPTOS_SECOURS)   # paires dont on sait qu'Alpaca les cote
+        disponibles = set(CRYPTOS_SECOURS)
     out = []
-    for s in classement:
-        if s in STABLES or s in out or s not in disponibles:
+    for c in classement:
+        if c in STABLES or c in out or c not in disponibles:
             continue
-        out.append(s)
+        out.append(c)
         if len(out) == n:
             break
-    return [f"{s}/USD" for s in out]
+    return [f"{c}/USDT" for c in out]
 
 
 # =============================================================================
@@ -143,26 +146,31 @@ def _cadre(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     o, c = df["o"].astype(float), df["c"].astype(float)
     haut_corps, bas_corps = np.maximum(o, c), np.minimum(o, c)
-    high = df["h"].astype(float).where(df["h"] <= MECHE_ABERRANTE * haut_corps, haut_corps)
-    low = df["l"].astype(float).where(df["l"] >= bas_corps / MECHE_ABERRANTE, bas_corps)
+    h, l = df["h"].astype(float), df["l"].astype(float)   # Binance donne les prix en texte
+    high = h.where(h <= MECHE_ABERRANTE * haut_corps, haut_corps)
+    low = l.where(l >= bas_corps / MECHE_ABERRANTE, bas_corps)
     return pd.DataFrame({"t": pd.to_datetime(df["t"], utc=True), "open": o, "high": high, "low": low,
                          "close": c}).sort_values("t", ignore_index=True)
 
 
-def crypto_query(http: ap.Http, symbols: list[str], params: dict) -> dict[str, list[dict]]:
-    """Barres crypto d'Alpaca, page par page (10 000 lignes par page)."""
-    out: dict[str, list[dict]] = {}
-    token = None
+def binance_klines(http: ap.Http, symbole: str, intervalle: str, debut: pd.Timestamp,
+                   fin: Optional[pd.Timestamp] = None) -> list[dict]:
+    """Bougies Binance (« AAVE/USDT », intervalle « 1d », « 4h » ou « 5m ») de debut à fin, page par page
+    (1 000 par page), au format des barres Alpaca ({t, o, h, l, c}) pour passer par _cadre."""
+    paire = symbole.replace("/", "")
+    debut_ms = int(pd.Timestamp(debut).timestamp() * 1000)
+    fin_ms = int(pd.Timestamp(fin).timestamp() * 1000) if fin is not None else None
+    out: list[dict] = []
     while True:
-        query = {"symbols": ",".join(symbols), "limit": 10000, **params}
-        if token:
-            query["page_token"] = token
-        page = json.loads(http.get(ALPACA_CRYPTO, params=query))
-        for sym, rows in (page.get("bars") or {}).items():
-            out.setdefault(sym, []).extend(rows)
-        token = page.get("next_page_token")
-        if not token:
+        params = {"symbol": paire, "interval": intervalle, "startTime": debut_ms, "limit": 1000}
+        if fin_ms is not None:
+            params["endTime"] = fin_ms
+        page = json.loads(http.get(BINANCE_KLINES, params=params))
+        out += [{"t": pd.Timestamp(k[0], unit="ms", tz="UTC").isoformat(), "o": k[1], "h": k[2], "l": k[3],
+                 "c": k[4]} for k in page]
+        if len(page) < 1000:
             return out
+        debut_ms = page[-1][0] + 1
 
 
 class _Cadence:
@@ -195,6 +203,17 @@ class HttpCadence(ap.Http):
         if self.cadence is not None:
             self.cadence.attendre()
         return super().request(*args, **kwargs)
+
+
+CADENCE_BINANCE = _Cadence(0.1)
+
+
+def http_binance() -> ap.Http:
+    """Client sans clé pour les données publiques de Binance (les clés Alpaca n'y sont jamais envoyées)."""
+    if not hasattr(_fil, "binance"):
+        _fil.binance = HttpCadence(headers={"Accept": "application/json", "User-Agent": "TCT-Model/1.0"},
+                                   min_interval=0.0, cadence=CADENCE_BINANCE)
+    return _fil.binance
 
 
 def http_du_fil() -> ap.Http:
@@ -312,8 +331,7 @@ class Actif:
         params = {"timeframe": "5Min", "start": _iso(d), "end": _iso(f)}
         self.telechargements += 1
         if self.crypto:
-            rows = crypto_query(self.http, [self.symbole], params).get(self.symbole, [])
-            df = _cadre(rows)
+            df = _cadre(binance_klines(http_binance(), self.symbole, "5m", d, f))
         else:
             rows = ap.alpaca_query(self.http, "bars", [self.symbole], {**params, "adjustment": "all"})
             df = seance_actions(_cadre(rows.get(self.symbole, [])))
@@ -365,18 +383,21 @@ def charger_actifs(actions: list[str], cryptos: list[str], maintenant: pd.Timest
             continue
         out.append(Actif(s, False, jours[s], h4s.get(s, vide), maintenant, http))
     if cryptos:
-        jour = crypto_query(http, cryptos, {"timeframe": "1Day", "start": DEBUT_JOUR_CRYPTO})
-        h4 = crypto_query(http, cryptos, {"timeframe": "4Hour",
-                                          "start": _iso(maintenant - pd.Timedelta(days=HISTO_4H_CRYPTO))})
+        hb = http_binance()
         for s in cryptos:
-            if not jour.get(s):
-                print(f"{s} : aucun cours Alpaca, ignoré.", file=sys.stderr)
+            try:
+                dj = _cadre(binance_klines(hb, s, "1d", pd.Timestamp(DEBUT_JOUR_CRYPTO, tz="UTC")))
+                d4 = _cadre(binance_klines(hb, s, "4h", maintenant - pd.Timedelta(days=HISTO_4H_CRYPTO)))
+            except Exception as err:  # noqa: BLE001
+                print(f"{s} : cours Binance indisponibles ({err}), ignoré.", file=sys.stderr)
                 continue
-            dj, d4 = _cadre(jour[s]), _cadre(h4.get(s, []))
+            if dj.empty:
+                print(f"{s} : aucun cours Binance, ignoré.", file=sys.stderr)
+                continue
             dj = dj.assign(start=dj["t"], end=dj["t"] + pd.Timedelta(days=1))
             d4 = d4.assign(start=d4["t"], end=d4["t"] + pd.Timedelta(hours=4))
             cols = ["start", "end", "open", "high", "low", "close"]
-            out.append(Actif(s, True, dj[cols], d4[cols], maintenant, http))
+            out.append(Actif(s, True, dj[cols], d4[cols], maintenant, hb))
         print(f"Cours des cryptos : {len(cryptos)}", flush=True)
     return out
 
@@ -577,8 +598,8 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
         "",
         f"_Mis à jour le {maintenant.tz_convert('Europe/Paris').strftime('%d/%m/%Y à %H h %M')} (Paris) — "
         f"{n_actifs} actifs (S&P 500 + cryptos), ranges en W, D et 4h : premier range après un gros mouvement "
-        f"(au moins 3 fois un mouvement habituel), range de départ d'au moins 10 %. Données Alpaca : actions ajustées des "
-        f"dividendes, séance de New York ; seules les bougies terminées comptent._",
+        f"(au moins 3 fois un mouvement habituel), range de départ d'au moins 10 %. Actions Alpaca ajustées des "
+        f"dividendes, séance de New York ; cryptos Binance (paires USDT) ; seules les bougies terminées comptent._",
         "",
         f"> {AVERTISSEMENT}",
         "",
@@ -637,7 +658,7 @@ def message_notification(nouvelles: list[dict], lien: Optional[str], max_lignes:
             if montrees == max_lignes:
                 break
             apres = _mouvement_txt(a, court=True)
-            lignes.append(f"{a['actif'].replace('/USD', '')} · {a['modele']} · {_dates(a)}"
+            lignes.append(f"{a['actif'].split('/')[0]} · {a['modele']} · {_dates(a)}"
                           f"{' · ' + apres if apres else ''}")
             montrees += 1
         blocs.append("\n".join(lignes))
@@ -666,7 +687,7 @@ def message_ranges_en_cours(lignes: list[dict], maintenant: pd.Timestamp, titre:
         du_ut = sorted((ln for ln in vivants if ln["ut"] == ut), key=lambda ln: ln["actif"])
         if du_ut:
             blocs.append("\n".join([f"**{ut}**"] + [
-                f"{ln['actif'].replace('/USD', '')} · {modele_du_range(ln)} · {_dates(ln)} · "
+                f"{ln['actif'].split('/')[0]} · {modele_du_range(ln)} · {_dates(ln)} · "
                 f"touches haut {etat(ln, 'haut')} / bas {etat(ln, 'bas')}" for ln in du_ut]))
     blocs.append("Distribution : plus de touches en haut · accumulation : plus de touches en bas "
                  "(modèle complet à la 3e touche)\n"
@@ -702,7 +723,7 @@ def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp) -> 
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Scanner des ranges (modèles d'accumulation / distribution)")
-    ap.add_argument("--symboles", help="liste séparée par des virgules (ex. JNJ,AAPL,BTC/USD) ; défaut : tout l'univers")
+    ap.add_argument("--symboles", help="liste séparée par des virgules (ex. JNJ,AAPL,BTC/USDT) ; défaut : tout l'univers")
     ap.add_argument("--cryptos", type=int, default=NB_CRYPTOS, help="nombre de cryptos de l'univers")
     ap.add_argument("--etat", type=Path, help="état du passage précédent (alertes déjà envoyées)")
     ap.add_argument("--sortie", type=Path, default=OUT)
@@ -729,7 +750,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     debut = time.monotonic()
 
     def analyser(actif: Actif) -> tuple[list[dict], Optional[str]]:
-        actif.http = http_du_fil()
+        actif.http = http_binance() if actif.crypto else http_du_fil()
         try:
             return analyser_actif(actif, args.jours, mouvement_min=args.mouvement_min or None), None
         except Exception:  # noqa: BLE001 — un actif en échec ne doit pas arrêter le scanner

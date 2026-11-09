@@ -140,3 +140,8 @@ def test_message_ranges_en_cours():
     assert "JNJ · distribution · haut 30/10/26 · bas 22/06/26 · touches haut 🔔2 / bas 1" in corps
     assert "AAPL · distribution" in corps and "touches haut ⏳2" in corps and "MSFT" not in corps
     assert "276" not in corps
+
+
+def test_cadre_accepte_les_prix_en_texte_de_binance():
+    df = sr._cadre([{"t": "2026-11-06T04:00:00+00:00", "o": "130.95", "h": "131.83", "l": "128.35", "c": "130.54"}])
+    assert (df["high"].iloc[0], df["low"].iloc[0], df["close"].iloc[0]) == (131.83, 128.35, 130.54)
