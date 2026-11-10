@@ -50,6 +50,14 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
   (494,00), soit −27,7 % ou 4,9 fois un mouvement habituel (38,76 $).
 
 ### 3. Le range
+- **Deux ranges sont suivis séparément pour chaque gros mouvement** :
+  - le range **« après le mouvement »** : de la fin du gros mouvement à l'extrême de la première
+    réaction (détails ci-dessous) ;
+  - le range **« dernière jambe »** : la dernière jambe du Zig Zag qui termine le gros mouvement, du
+    dernier creux au sommet (ou du dernier sommet au creux), validé au retour au 0,5.
+  Les deux suivent ensuite les mêmes règles : 10 % minimum, zone de déviation, touches, modèle complet
+  à la 3e touche. Exemple NEE en W : « après le mouvement » = 97,30 → 74,41 ; « dernière jambe » = du
+  dernier creux avant 97,30 jusqu'à 97,30.
 - **Seul le premier range après un gros mouvement est suivi.** Le range part du point où le gros
   mouvement se termine : le 1 après une baisse, le 0 après une hausse. Il va jusqu'à l'extrême de la
   première réaction. Le retracement de Fibonacci donne 0 (haut), 0,5 (milieu), 1 (bas), -0,3 et 1,3.

@@ -12,6 +12,9 @@ Gros mouvement
     un mouvement habituel de l'actif (taille médiane de ses 20 derniers mouvements de Zig Zag).
 
 Range
+  * Deux ranges sont suivis séparément pour chaque gros mouvement : celui « après » le mouvement
+    (ci-dessous) et celui de sa « dernière jambe » (du dernier creux du Zig Zag au sommet qui termine le
+    mouvement, ou l'inverse), validé lui aussi au retour au 0,5.
   * Seul le PREMIER range après un gros mouvement est suivi. Après la mort d'un range, le mouvement
     suivant n'est mesuré qu'à partir de cette mort : dans une tendance, il faut un nouveau gros
     mouvement pour former le range suivant. Il part du point où le gros mouvement se
@@ -173,6 +176,7 @@ class RangeTCT:
     mouvement: Optional[Mouvement] = None   # gros mouvement juste avant le range
     barre_haut: int = -1                    # bougie du haut actuel (après extension)
     barre_bas: int = -1                     # bougie du bas actuel
+    type_range: str = "apres"               # « apres » (après le gros mouvement) ou « jambe »
 
     @property
     def vivant(self) -> bool:
@@ -240,13 +244,16 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                     seuils: Optional[Callable[[RangeTCT], dict]] = None,
                     mouvement_min: Optional[float] = MOUVEMENT_MIN,
                     range_min: Optional[float] = RANGE_MIN,
-                    recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None
-                    ) -> list[RangeTCT]:
+                    recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None,
+                    type_range: str = "apres") -> list[RangeTCT]:
     """Ranges successifs de la série (le dernier peut être encore vivant).
 
     `mouvement_min` : seuls les premiers ranges après un mouvement d'au moins `mouvement_min` fois un
     mouvement habituel sont formés ; None : un range peut naître de n'importe quel mouvement.
     `range_min` : rendement minimal entre le bas et le haut du range de départ (0,10 = 10 %) ; None : aucun.
+    `type_range` (avec `mouvement_min`) : « apres » = range qui part de la fin du gros mouvement jusqu'à
+    l'extrême de la première réaction ; « jambe » = dernière jambe du Zig Zag qui termine le gros mouvement
+    (du dernier creux au sommet, ou du dernier sommet au creux).
     `seuils(range)` (facultatif) renvoie {"haut": Seuil, "bas": Seuil} pour un range ; sans lui, une
     touche n'a lieu qu'au haut ou au bas du range. `recalcul(cote, barre_extreme, barre_milieu, haut,
     bas)` (facultatif) recalcule la zone et la liquidité d'un côté quand son extrême s'est décalé."""
@@ -278,11 +285,14 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                 mv = mouvement_vers(pivots, k_p, h, l, depuis=max(mort_a, 0))
                 if mv is not None and mv.fois >= mouvement_min:
                     ancre, ancre_mv = p, mv          # un gros mouvement se termine ici
-                    cand, milieu_j, perime = None, None, False
+                    if type_range == "jambe":
+                        nouveau = (precedent, p)      # sa dernière jambe forme le range
+                    else:
+                        cand, milieu_j, perime = None, None, False
+                        continue
+                elif ancre is None or type_range == "jambe":
                     continue
-                if ancre is None:
-                    continue
-                if cand is None:
+                elif cand is None:
                     if p.type != ancre.type:
                         nouveau = (ancre, p)          # première réaction après le gros mouvement
                 elif p.type == cand[1].type and (perime or _au_dela(p, cand[1])):
@@ -325,7 +335,8 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                 croise += 1
             haut0, bas0 = max(a.prix, b.prix), min(a.prix, b.prix)
             rng = RangeTCT(a=a, b=b, milieu_atteint=milieu_j, validation=i, croisement_a=croise,
-                           haut0=haut0, bas0=bas0, mouvement=ancre_mv if mouvement_min is not None else None)
+                           haut0=haut0, bas0=bas0, mouvement=ancre_mv if mouvement_min is not None else None,
+                           type_range=type_range)
             ancre, ancre_mv = None, None              # seul le premier range après le mouvement compte
             _vie(rng, o, h, l, c, None)
             if seuils is not None and (rng.mort is None or rng.mort > rng.validation):

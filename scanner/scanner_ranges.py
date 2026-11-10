@@ -435,6 +435,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     hauteur = rng.haut - rng.bas
     ligne = {
         "actif": actif.symbole, "classe": "crypto" if actif.crypto else "action", "ut": ut,
+        "type_range": rng.type_range,
         "debut_impulsion": _jour_iso(df.at[rng.a.barre, "start"]), "prix_debut": rng.a.prix,
         "fin_impulsion": _jour_iso(df.at[rng.b.barre, "start"]), "prix_fin": rng.b.prix,
         "valide_le": _jour_iso(df.at[rng.validation, "end"]),
@@ -489,9 +490,12 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
         def recalcul(cote, barre_extreme, barre_milieu, haut, bas, df=df, ut=ut):
             return mr.seuil_cote(df, ut, actif.barres, cote, barre_extreme, barre_milieu, haut, bas)
 
-        for rng in mr.detecter_ranges(df, seuils=seuils, mouvement_min=mouvement_min, recalcul=recalcul):
-            if rng.vivant or df.at[rng.mort, "end"] >= limite:
-                lignes.append(decrire(actif, ut, df, rng))
+        types = ("apres", "jambe") if mouvement_min else ("apres",)
+        for type_range in types:                    # deux ranges suivis séparément par gros mouvement
+            for rng in mr.detecter_ranges(df, seuils=seuils, mouvement_min=mouvement_min, recalcul=recalcul,
+                                          type_range=type_range):
+                if rng.vivant or df.at[rng.mort, "end"] >= limite:
+                    lignes.append(decrire(actif, ut, df, rng))
     return lignes
 
 
@@ -505,7 +509,8 @@ def alertes(lignes: list[dict], maintenant: pd.Timestamp, recent_jours: int = JO
             ts = ln[f"{cote}_alerte_ts"]
             if ts is None or ts < maintenant - pd.Timedelta(days=recent_jours):
                 continue
-            ident = f"{ln['actif']}|{ln['ut']}|{cote}|{ln['debut_impulsion']}|{ln['fin_impulsion']}"
+            ident = (f"{ln['actif']}|{ln['ut']}|{cote}|{ln['debut_impulsion']}|{ln['fin_impulsion']}"
+                     f"|{ln.get('type_range', 'apres')}")
             out.append({**ln, "cote": cote, "modele": mr.MODELE[cote], "id": ident,
                         "alerte_le": ln[f"{cote}_alerte_le"], "touches": ln[f"{cote}_touches"]})
     return sorted(out, key=lambda a: (a["alerte_le"], a["ut"] == "W", a["ut"] == "D"), reverse=True)
@@ -551,6 +556,13 @@ def _d(ln: dict, cote: str) -> str:
     return f" ({quand})" if isinstance(quand, str) and quand else ""
 
 
+TYPES_RANGE = {"apres": "après le mouvement", "jambe": "dernière jambe"}
+
+
+def _type(ln: dict) -> str:
+    return TYPES_RANGE.get(ln.get("type_range", "apres"), "")
+
+
 def _dates(ln: dict) -> str:
     """« haut 06/11/26 04h00 · bas 06/11/26 20h00 » : bougies du haut et du bas du range."""
     return f"haut {ln.get('haut_date') or '?'} · bas {ln.get('bas_date') or '?'}"
@@ -566,7 +578,7 @@ def ligne_tableau(ln: dict, cote: str) -> str:
     icone = "📉" if cote == "haut" else "📈"
     pos = ln["position"]
     pos_txt = f"{pos:.2f}".replace(".", ",") if not math.isnan(pos) else ""
-    return (f"| {icone} **{ln['actif']}** | {ln['ut']} | {mr.MODELE[cote]} | {ln[f'{cote}_touches']} | "
+    return (f"| {icone} **{ln['actif']}** | {ln['ut']} · {_type(ln)} | {mr.MODELE[cote]} | {ln[f'{cote}_touches']} | "
             f"{_date(ln.get(f'{cote}_alerte_ts')) or '—'} | {_p(ln['haut'])}{_d(ln, 'haut')} | {_p(ln['milieu'])} | "
             f"{_p(ln['bas'])}{_d(ln, 'bas')} | "
             f"{_p(ln['ext_haut'])} / {_p(ln['ext_bas'])} | {_zone_txt(ln, cote)} | {_p(ln['cours'])} ({pos_txt}) | "
@@ -637,7 +649,9 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
             "entre la touche et le retour au milieu, situé entre 0 et 0,25 (ou 0,75 et 1).",
             "- **Gros mouvement avant** : la hausse ou la baisse (au moins 3 fois un mouvement habituel de "
             "l'actif) juste avant le range ; seul le premier range qui la suit est suivi.",
-            "- **Range** : dates du point où finit le gros mouvement et de l'extrême de la première réaction, "
+            "- **Deux ranges par gros mouvement** : « après le mouvement » (de sa fin à l'extrême de la première "
+            "réaction) et « dernière jambe » (dernière jambe du Zig Zag qui le termine).",
+            "- **Range** : dates des deux points qui ont formé le range, "
             "à reprendre dans l'outil Fibonacci de TradingView.",
             "- Règles complètes : `docs/REGLES.md`.", ""]
     return "\n".join(out)
@@ -658,7 +672,7 @@ def message_notification(nouvelles: list[dict], lien: Optional[str], max_lignes:
             if montrees == max_lignes:
                 break
             apres = _mouvement_txt(a, court=True)
-            lignes.append(f"{a['actif'].split('/')[0]} · {a['modele']} · {_dates(a)}"
+            lignes.append(f"{a['actif'].split('/')[0]} · {a['modele']} · {_type(a)} · {_dates(a)}"
                           f"{' · ' + apres if apres else ''}")
             montrees += 1
         blocs.append("\n".join(lignes))
@@ -687,7 +701,7 @@ def message_ranges_en_cours(lignes: list[dict], maintenant: pd.Timestamp, titre:
         du_ut = sorted((ln for ln in vivants if ln["ut"] == ut), key=lambda ln: ln["actif"])
         if du_ut:
             blocs.append("\n".join([f"**{ut}**"] + [
-                f"{ln['actif'].split('/')[0]} · {modele_du_range(ln)} · {_dates(ln)} · "
+                f"{ln['actif'].split('/')[0]} · {modele_du_range(ln)} · {_type(ln)} · {_dates(ln)} · "
                 f"touches haut {etat(ln, 'haut')} / bas {etat(ln, 'bas')}" for ln in du_ut]))
     blocs.append("Distribution : plus de touches en haut · accumulation : plus de touches en bas "
                  "(modèle complet à la 3e touche)\n"

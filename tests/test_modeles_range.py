@@ -264,3 +264,14 @@ def test_couleur_des_bougies_rendement_arrondi():
     assert couleur_bougie(100.0, 99.994) == -1          # -0,006 % arrondi à -0,01 % : rouge
     assert couleur_bougie(100.0, 100.5) == 1 and couleur_bougie(100.0, 99.0) == -1
     assert couleur_bougie(float("nan"), 100.0) == -1    # première bougie : rouge, comme dans Pine
+
+
+def test_range_de_la_derniere_jambe_du_gros_mouvement():
+    # baisse 136,2 -> 99,8 ; la jambe forme le range (136,2 - 99,8), validé au retour au milieu (118)
+    df = barres(OSCILLATIONS + GROSSE_BAISSE + [103, 106, 109, 112, 115, 118, 117, 116, 113, 110, 108])
+    (rng,) = mr.detecter_ranges(df, type_range="jambe")
+    assert (rng.haut0, rng.bas0) == (pytest.approx(136.2), pytest.approx(99.8)) and rng.type_range == "jambe"
+    assert rng.mouvement.prix_fin == pytest.approx(99.8)
+    # le range « après » le mouvement est différent : 99,8 -> sommet de la réaction (118,2), validé à 109
+    (apres,) = mr.detecter_ranges(df)
+    assert apres.bas0 == pytest.approx(99.8) and apres.haut0 == pytest.approx(118.2)

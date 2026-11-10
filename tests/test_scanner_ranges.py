@@ -75,7 +75,7 @@ def test_alertes_recentes_et_ranges_vivants_seulement():
     sans = ligne(actif="NVDA")
     out = sr.alertes([recente, ancienne, morte, sans], MAINTENANT)
     assert [a["actif"] for a in out] == ["JNJ"]
-    assert out[0]["modele"] == "distribution" and out[0]["id"] == "JNJ|D|haut|2026-06-22|2026-07-07"
+    assert out[0]["modele"] == "distribution" and out[0]["id"] == "JNJ|D|haut|2026-06-22|2026-07-07|apres"
 
 
 def test_une_alerte_n_est_envoyee_qu_une_fois():
@@ -94,14 +94,14 @@ def test_rapport_et_notification():
     nouvelles = sr.alertes([al], MAINTENANT)
     texte = sr.rapport([al, attente], nouvelles, MAINTENANT, 2, [])
     assert "Alertes : 2 touches + retour au milieu" in texte
-    assert "**JNJ** | D | distribution" in texte and "🆕" in texte
-    assert "**AAPL** | 4h | distribution" in texte                   # 2e touche, retour au milieu attendu
+    assert "**JNJ** | D · après le mouvement | distribution" in texte and "🆕" in texte
+    assert "**AAPL** | 4h · après le mouvement | distribution" in texte   # 2e touche, retour au milieu attendu
     assert "zone 265,90–268,10 (D)" in texte
     assert "baisse −27,7 % (×4,9) du 02/03/2026 au 06/05/2026" in texte
     titre, corps = sr.message_notification(nouvelles, "https://exemple/rapport")
     assert titre == "Ranges : 1 modèle à 2 touches"
     assert "**D**" in corps
-    assert "JNJ · distribution · haut 30/10/26 · bas 22/06/26 · après baisse −28 %" in corps
+    assert "JNJ · distribution · après le mouvement · haut 30/10/26 · bas 22/06/26 · après baisse −28 %" in corps
     assert "282" not in corps                                         # plus de prix dans la notification
     assert "https://exemple/rapport" in corps
     beaucoup = [dict(nouvelles[0], actif=f"X{i}") for i in range(70)]
@@ -137,7 +137,7 @@ def test_message_ranges_en_cours():
     attente = ligne(actif="AAPL", ut="4h", touches=2, arme=False)
     titre, corps = sr.message_ranges_en_cours([al, attente, ligne(actif="MSFT", vivant=False)], MAINTENANT)
     assert titre == "Ranges en cours (2)"
-    assert "JNJ · distribution · haut 30/10/26 · bas 22/06/26 · touches haut 🔔2 / bas 1" in corps
+    assert "JNJ · distribution · après le mouvement · haut 30/10/26 · bas 22/06/26 · touches haut 🔔2 / bas 1" in corps
     assert "AAPL · distribution" in corps and "touches haut ⏳2" in corps and "MSFT" not in corps
     assert "276" not in corps
 
