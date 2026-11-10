@@ -137,7 +137,7 @@ rapport indique où il a été trouvé.
 | 1re touche | Le haut et le bas du range comptent ; les deux côtés sont suivis |
 | Décalage | Décaler sur la mèche et recalculer tous les niveaux |
 | Mèche « importante » | Au moins 40 % de la hauteur de la bougie |
-| Alertes | ntfy + rapport, chaque nuit ; à la 2e touche suivie d'un retour au milieu |
+| Notification de la nuit | Liste des modèles en cours (au moins 2 touches d'un côté), nom entre parenthèses, 🆕 pour ceux qui n'étaient pas dans la liste de la veille ; 🔔 alerte (2 touches + retour au milieu), ⏳ touche en cours |
 
 ## Précisions ajoutées (à valider)
 

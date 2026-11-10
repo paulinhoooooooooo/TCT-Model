@@ -94,8 +94,8 @@ def test_rapport_et_notification():
     nouvelles = sr.alertes([al], MAINTENANT)
     texte = sr.rapport([al, attente], nouvelles, MAINTENANT, 2, [])
     assert "Alertes : 2 touches + retour au milieu" in texte
-    assert "**JNJ** | D · après le mouvement | distribution" in texte and "🆕" in texte
-    assert "**AAPL** | 4h · après le mouvement | distribution" in texte   # 2e touche, retour au milieu attendu
+    assert "**JNJ** (Johnson & Johnson) | D · après le mouvement | distribution" in texte and "🆕" in texte
+    assert "**AAPL** (Apple Inc.) | 4h · après le mouvement | distribution" in texte   # 2e touche en cours
     assert "zone 265,90–268,10 (D)" in texte
     assert "baisse −27,7 % (×4,9) du 02/03/2026 au 06/05/2026" in texte
     titre, corps = sr.message_notification(nouvelles, "https://exemple/rapport")
@@ -145,3 +145,26 @@ def test_message_ranges_en_cours():
 def test_cadre_accepte_les_prix_en_texte_de_binance():
     df = sr._cadre([{"t": "2026-11-06T04:00:00+00:00", "o": "130.95", "h": "131.83", "l": "128.35", "c": "130.54"}])
     assert (df["high"].iloc[0], df["low"].iloc[0], df["close"].iloc[0]) == (131.83, 128.35, 130.54)
+
+
+def test_liste_des_modeles_en_cours_avec_nom_et_nouveaux():
+    vue_hier = ligne(alerte=MAINTENANT - pd.Timedelta(days=1))
+    nouveau = dict(ligne(actif="BSX", ut="4h", touches=2, arme=False), nom="Boston Scientific")
+    un_seul = dict(ligne(actif="AAPL"), haut_touches=1)                 # 1 touche de chaque côté : pas listé
+    modeles = sr.modeles_en_cours([vue_hier, nouveau, un_seul])
+    assert [m["actif"] for m in modeles] == ["JNJ", "BSX"]
+    (titre, corps), = sr.messages_modeles(modeles, MAINTENANT, veille={sr.cle_range(vue_hier)})
+    assert titre == "Modèles en cours : 2 (dont 1 🆕)"
+    assert "🆕 BSX (Boston Scientific) · distribution · après le mouvement · haut 30/10/26" in corps
+    assert "\nJNJ (" in corps and "🆕 JNJ" not in corps
+
+
+def test_liste_longue_decoupee_en_plusieurs_messages():
+    modeles = [dict(ligne(actif=f"X{i}", ut="D"), nom="Société") for i in range(120)]
+    msgs = sr.messages_modeles(modeles, MAINTENANT)
+    assert len(msgs) > 1 and all(len(m.encode()) < 3900 for _, m in msgs)
+    assert msgs[0][0].endswith(f"— 1/{len(msgs)}") and sum(m.count("X") for _, m in msgs) == 120
+
+
+def test_nom_des_actifs():
+    assert sr.nom("BSX") == "Boston Scientific" and sr.nom("AAVE/USDT") == "Aave"

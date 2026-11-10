@@ -1,9 +1,10 @@
 # TCT-Model : scanner des modèles d'accumulation et de distribution
 
 Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
-stables). Il cherche les ranges en **W, D et 4h** et envoie une notification sur le téléphone (ntfy)
-quand un range a fait **2 touches du même côté, suivies d'un retour au milieu**. Sans retour au
-milieu, rien n'est envoyé.
+stables, cours Binance). Il cherche les ranges en **W, D et 4h** et envoie sur le téléphone (ntfy) la
+liste des **modèles en cours** (au moins 2 touches d'un côté), avec le nom de l'action ou de la crypto
+entre parenthèses et 🆕 devant ceux qui n'étaient pas dans la liste de la veille. 🔔 = 2 touches suivies
+d'un retour au milieu ; ⏳ = 2e touche faite, retour au milieu attendu.
 
 Règles complètes : [`docs/REGLES.md`](docs/REGLES.md).
 

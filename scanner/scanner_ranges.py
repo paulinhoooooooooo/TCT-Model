@@ -77,7 +77,31 @@ STABLES = {"USDT", "USDC", "USDG", "USDS", "DAI", "USDE", "PYUSD", "FDUSD", "TUS
 # Si CoinGecko ne répond pas : capitalisations d'octobre 2026, paires USDT cotées par Binance
 CRYPTOS_SECOURS = ["BTC", "ETH", "XRP", "SOL", "HYPE", "DOGE", "LINK", "ADA", "BCH", "UNI", "LTC", "AVAX",
                    "SHIB", "PEPE", "AAVE", "ONDO", "DOT", "SKY", "RENDER", "ARB", "FIL", "POL", "TRUMP"]
-SP500_SECOURS = HERE / "donnees" / "sp500.txt"
+SP500_SECOURS = HERE / "donnees" / "sp500.csv"   # symbole, nom
+NOMS_CRYPTOS = {"BTC": "Bitcoin", "ETH": "Ethereum", "XRP": "XRP", "SOL": "Solana", "HYPE": "Hyperliquid",
+                "DOGE": "Dogecoin", "LINK": "Chainlink", "ADA": "Cardano", "BCH": "Bitcoin Cash", "UNI": "Uniswap",
+                "LTC": "Litecoin", "AVAX": "Avalanche", "SHIB": "Shiba Inu", "PEPE": "Pepe", "AAVE": "Aave",
+                "ONDO": "Ondo", "DOT": "Polkadot", "SKY": "Sky", "RENDER": "Render", "ARB": "Arbitrum",
+                "FIL": "Filecoin", "POL": "Polygon", "TRUMP": "Official Trump", "BNB": "BNB", "TRX": "TRON",
+                "XLM": "Stellar", "SUI": "Sui", "TON": "Toncoin", "HBAR": "Hedera", "NEAR": "NEAR Protocol"}
+NOMS: dict[str, str] = {}      # symbole -> nom de la société ou de la crypto
+
+
+def nom(symbole: str) -> str:
+    """Nom lisible : « Boston Scientific » pour BSX, « Aave » pour AAVE/USDT."""
+    if symbole in NOMS:
+        return NOMS[symbole]
+    base = symbole.split("/")[0]
+    if "/" in symbole:
+        return NOMS_CRYPTOS.get(base, base)
+    if not NOMS.get("__sp500__"):
+        try:
+            secours = pd.read_csv(SP500_SECOURS)
+            NOMS.update(dict(zip(secours["symbole"], secours["nom"])))
+        except OSError:
+            pass
+        NOMS["__sp500__"] = "1"
+    return NOMS.get(symbole, symbole)
 
 OUT = ap.ROOT / "outputs" / "ranges"
 AVERTISSEMENT = ("Repérage automatique des règles du fondateur, à vérifier sur le graphique : "
@@ -93,12 +117,15 @@ def univers_actions(http: Optional[ap.Http] = None) -> list[str]:
     http = http or ap.Http(headers={"User-Agent": "FlowFund-Research/1.0"}, retries=2)
     try:
         df = pd.read_csv(io.BytesIO(http.get(SP500_CSV)))
-        symboles = sorted({str(s).strip().upper().replace("-", ".") for s in df["Symbol"].dropna()})
-        if len(symboles) >= 450:
-            return symboles
+        df = df.assign(symbole=df["Symbol"].astype(str).str.strip().str.upper().str.replace("-", ".", regex=False))
+        if len(df) >= 450:
+            NOMS.update(dict(zip(df["symbole"], df["Security"].astype(str).str.strip())))
+            return sorted(set(df["symbole"]))
     except Exception as err:  # noqa: BLE001
         print(f"S&P 500 : liste en ligne indisponible ({err}), liste du dépôt utilisée.", file=sys.stderr)
-    return [s.strip() for s in SP500_SECOURS.read_text().split() if s.strip()]
+    secours = pd.read_csv(SP500_SECOURS)
+    NOMS.update(dict(zip(secours["symbole"], secours["nom"])))
+    return list(secours["symbole"])
 
 
 def univers_crypto(http: Optional[ap.Http] = None, n: int = NB_CRYPTOS) -> list[str]:
@@ -115,6 +142,8 @@ def univers_crypto(http: Optional[ap.Http] = None, n: int = NB_CRYPTOS) -> list[
         top = json.loads(http.get(COINGECKO, params={"vs_currency": "usd", "order": "market_cap_desc",
                                                       "per_page": 250, "page": 1}))
         classement = [c["symbol"].upper() for c in top]
+        for c in top:
+            NOMS.setdefault(f"{c['symbol'].upper()}/USDT", c["name"])
     except Exception as err:  # noqa: BLE001
         print(f"Crypto : classement CoinGecko indisponible ({err}), liste de secours.", file=sys.stderr)
         classement = CRYPTOS_SECOURS
@@ -435,7 +464,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     hauteur = rng.haut - rng.bas
     ligne = {
         "actif": actif.symbole, "classe": "crypto" if actif.crypto else "action", "ut": ut,
-        "type_range": rng.type_range,
+        "type_range": rng.type_range, "nom": nom(actif.symbole),
         "debut_impulsion": _jour_iso(df.at[rng.a.barre, "start"]), "prix_debut": rng.a.prix,
         "fin_impulsion": _jour_iso(df.at[rng.b.barre, "start"]), "prix_fin": rng.b.prix,
         "valide_le": _jour_iso(df.at[rng.validation, "end"]),
@@ -578,7 +607,7 @@ def ligne_tableau(ln: dict, cote: str) -> str:
     icone = "📉" if cote == "haut" else "📈"
     pos = ln["position"]
     pos_txt = f"{pos:.2f}".replace(".", ",") if not math.isnan(pos) else ""
-    return (f"| {icone} **{ln['actif']}** | {ln['ut']} · {_type(ln)} | {mr.MODELE[cote]} | {ln[f'{cote}_touches']} | "
+    return (f"| {icone} **{ln['actif']}** ({ln.get('nom') or nom(ln['actif'])}) | {ln['ut']} · {_type(ln)} | {mr.MODELE[cote]} | {ln[f'{cote}_touches']} | "
             f"{_date(ln.get(f'{cote}_alerte_ts')) or '—'} | {_p(ln['haut'])}{_d(ln, 'haut')} | {_p(ln['milieu'])} | "
             f"{_p(ln['bas'])}{_d(ln, 'bas')} | "
             f"{_p(ln['ext_haut'])} / {_p(ln['ext_bas'])} | {_zone_txt(ln, cote)} | {_p(ln['cours'])} ({pos_txt}) | "
@@ -709,6 +738,66 @@ def message_ranges_en_cours(lignes: list[dict], maintenant: pd.Timestamp, titre:
     return f"{titre} ({len(vivants)})", "\n\n".join(blocs)
 
 
+def cle_range(ln: dict) -> str:
+    """Identité d'un range d'un jour à l'autre."""
+    return f"{ln['actif']}|{ln['ut']}|{ln.get('type_range', 'apres')}|{ln['debut_impulsion']}|{ln['fin_impulsion']}"
+
+
+def modeles_en_cours(lignes: list[dict]) -> list[dict]:
+    """Ranges vivants avec au moins 2 touches d'un côté (alerte faite ou 2e touche en cours)."""
+    return [ln for ln in lignes if ln["vivant"] and max(ln["haut_touches"], ln["bas_touches"]) >= 2]
+
+
+def messages_modeles(modeles: list[dict], maintenant: pd.Timestamp, veille: Optional[set] = None,
+                     lien: Optional[str] = None, recent_jours: int = JOURS_ALERTE,
+                     max_octets: int = 3700) -> list[tuple[str, str]]:
+    """Notifications de la nuit : un modèle par ligne, « BSX (Boston Scientific) · distribution · … »,
+    🆕 devant ceux qui n'étaient pas dans la liste de la veille, regroupés par unité de temps (nouveaux en
+    premier). Découpées en plusieurs messages si besoin (limite de ntfy)."""
+    limite = maintenant - pd.Timedelta(days=recent_jours)
+    veille = veille or set()
+
+    def etat(ln, cote):
+        t, arme, al = ln[f"{cote}_touches"], ln[f"{cote}_retour_milieu"], ln.get(f"{cote}_alerte_ts")
+        if al is not None and not (isinstance(al, float) and math.isnan(al)) and pd.Timestamp(al) >= limite:
+            return f"🔔{t}"
+        return f"⏳{t}" if t >= 2 and not arme else str(t)
+
+    def ligne(ln):
+        nouveau = "🆕 " if cle_range(ln) not in veille else ""
+        return (f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
+                f"{modele_du_range(ln)} · {_type(ln)} · {_dates(ln)} · "
+                f"touches haut {etat(ln, 'haut')} / bas {etat(ln, 'bas')}")
+
+    blocs = []
+    for ut in UTS:
+        du_ut = sorted((ln for ln in modeles if ln["ut"] == ut),
+                       key=lambda ln: (cle_range(ln) in veille, ln["actif"]))
+        if du_ut:
+            blocs.append((f"**{ut}**", [ligne(ln) for ln in du_ut]))
+    legende = ("🆕 pas dans la liste d'hier · 🔔 2 touches + retour au milieu · ⏳ touche en cours, "
+               "retour au milieu attendu · modèle complet à la 3e touche")
+    if lien:
+        legende += f"\nRapport complet : {lien}"
+    messages, courant = [], []
+    for titre_ut, lignes_ut in blocs:
+        for k, txt in enumerate(lignes_ut):
+            entete = [titre_ut] if k == 0 or not courant else []
+            essai = "\n".join(courant + entete + [txt])
+            if courant and len(essai.encode()) > max_octets:
+                messages.append("\n".join(courant))
+                courant = [f"{titre_ut} (suite)", txt]
+            else:
+                courant += entete + [txt]
+    courant.append("\n" + legende)
+    messages.append("\n".join(courant))
+    n_nouveaux = sum(cle_range(ln) not in veille for ln in modeles)
+    base = f"Modèles en cours : {len(modeles)} (dont {n_nouveaux} 🆕)"
+    if len(messages) == 1:
+        return [(base, messages[0])]
+    return [(f"{base} — {i}/{len(messages)}", m) for i, m in enumerate(messages, 1)]
+
+
 def lire_etat(chemin: Optional[Path]) -> dict:
     if chemin is None or not Path(chemin).exists():
         return {}
@@ -723,12 +812,14 @@ def nouvelles_alertes(alertes_recentes: list[dict], etat: dict) -> list[dict]:
     return [a for a in alertes_recentes if a["id"] not in deja]
 
 
-def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp) -> dict:
+def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
+                 liste: Optional[list[str]] = None) -> dict:
     garde = maintenant - pd.Timedelta(days=GARDE_ALERTES)
     memo = {k: v for k, v in (etat.get("alertes_envoyees") or {}).items() if pd.Timestamp(v, tz="UTC") >= garde}
     for a in envoyees:
         memo[a["id"]] = maintenant.strftime("%Y-%m-%d")
-    return {"genere_le": maintenant.strftime("%Y-%m-%dT%H:%M:%SZ"), "alertes_envoyees": memo}
+    return {"genere_le": maintenant.strftime("%Y-%m-%dT%H:%M:%SZ"), "alertes_envoyees": memo,
+            "liste": sorted(liste) if liste is not None else etat.get("liste", [])}
 
 
 # =============================================================================
@@ -790,16 +881,24 @@ def main(argv: Optional[list[str]] = None) -> int:
         rapport(lignes, nouvelles, maintenant, len(actifs), erreurs, args.jours), encoding="utf-8")
     cols = [c for c in (lignes[0].keys() if lignes else []) if not c.endswith("_ts")]
     pd.DataFrame(lignes, columns=cols or None).to_csv(args.sortie / "ranges.csv", index=False)
-    envoyees: list[dict] = []
-    if nouvelles:
-        titre, texte = message_notification(nouvelles, args.lien)
-        (args.sortie / "notification.md").write_text(f"# {titre}\n\n{texte}\n", encoding="utf-8")
-        if args.notifier and notifier.send(titre, texte, click=args.lien):
-            envoyees = nouvelles
-        elif not args.notifier:
-            envoyees = nouvelles   # sans envoi demandé, on considère l'alerte comme vue (rapport)
+    # Notification de la nuit : la liste des modèles en cours (au moins 2 touches d'un côté), 🆕 pour ceux
+    # qui n'étaient pas dans la liste de la veille.
+    modeles = modeles_en_cours(lignes)
+    veille = set(etat.get("liste") or [])
+    messages = messages_modeles(modeles, maintenant, veille, args.lien, args.jours) if modeles else []
+    (args.sortie / "notification.md").write_text(
+        "\n\n".join(f"# {t}\n\n{m}" for t, m in messages) + "\n", encoding="utf-8")
+    envoye = True
+    if args.notifier:
+        for k, (titre, texte) in enumerate(messages):
+            if k:
+                time.sleep(5)                      # plusieurs messages : ne pas déclencher le quota de ntfy
+            envoye = notifier.send(titre, texte, click=args.lien) and envoye
+    # La liste n'est retenue comme « liste d'hier » que si elle a bien été envoyée
+    liste = [cle_range(ln) for ln in modeles] if envoye else None
     (args.sortie / "etat_ranges.json").write_text(
-        json.dumps(etat_suivant(etat, envoyees, maintenant), ensure_ascii=False, indent=1), encoding="utf-8")
+        json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste), ensure_ascii=False, indent=1),
+        encoding="utf-8")
     print(f"{len(recentes)} alerte(s) récente(s), {len(nouvelles)} nouvelle(s) ; rapport : "
           f"{args.sortie / 'rapport_ranges.md'}")
     # Trop d'actifs en échec : données manquantes, le passage est signalé en échec
