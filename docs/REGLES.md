@@ -49,39 +49,22 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
 - Exemple (ta capture) : LMT en D, baisse du haut du 02/03/2026 (683,27) au bas du 06/05/2026
   (494,00), soit −27,7 % ou 4,9 fois un mouvement habituel (38,76 $).
 
-### 3. Le range
-- **Deux ranges sont suivis séparément pour chaque gros mouvement** :
-  - le range **« après le mouvement »** : de la fin du gros mouvement à l'extrême de la première
-    réaction (détails ci-dessous) ;
-  - le range **« dernière jambe »** : la dernière jambe du Zig Zag qui termine le gros mouvement, du
-    dernier creux au sommet (ou du dernier sommet au creux), validé au retour au 0,5.
-  Les deux suivent ensuite les mêmes règles : 10 % minimum, zone de déviation, touches, modèle complet
-  à la 3e touche. Exemple NEE en W : « après le mouvement » = 97,30 → 74,41 ; « dernière jambe » = du
-  dernier creux avant 97,30 jusqu'à 97,30.
-- **Seul le premier range après un gros mouvement est suivi.** Le range part du point où le gros
-  mouvement se termine : le 1 après une baisse, le 0 après une hausse. Il va jusqu'à l'extrême de la
-  première réaction. Le retracement de Fibonacci donne 0 (haut), 0,5 (milieu), 1 (bas), -0,3 et 1,3.
-- **Taille minimale** : le range de départ doit faire au moins **10 %** de rendement entre son bas et
-  son haut (haut ÷ bas − 1). Plus petit, il n'est pas validé ; il le deviendra si la réaction repart
-  plus loin et atteint les 10 %.
-- **Validation** : le prix doit revenir au 0,5 (une mèche suffit) après l'extrême de la réaction.
-  Sinon le range n'existe pas.
-- **Pendant le repli**, un petit creux (ou sommet) intermédiaire ne change rien. Si la réaction repart
-  plus loin que son extrême, le range s'agrandit et garde son point de départ.
-- **Si la réaction est elle-même un gros mouvement** (3 fois un mouvement habituel), c'est elle qui
-  devient le gros mouvement : le range partira de son extrême.
-- **Un seul range à la fois par unité de temps** : une fois validé, on le garde jusqu'à sa mort. Les
-  petits mouvements à l'intérieur ne créent pas de nouveau range. Après sa mort, on attend le gros
-  mouvement suivant, **mesuré seulement à partir de cette mort** : dans une tendance, chaque nouveau
-  sommet ne compte pas comme la fin du même gros mouvement, il faut un nouveau gros mouvement.
-- Exemple LMT en D : premier range du bas du 06/05 (494,00) au haut de la réaction du 11/06 (547,60),
-  validé le 18/06 au retour au milieu.
+### 3. Le range : un range par jambe du Zig Zag
+- **Chaque jambe du Zig Zag forme son range**, entre ses deux points. Des ranges vivent donc dans des
+  ranges (schémas du 10/11/2026) : chacun est suivi pour lui-même.
+- **Validation** : le prix doit revenir au 0,5 du range (une mèche suffit) après son deuxième point,
+  sans être allé plus loin que ce point avant.
+- **Taille** : un range compte à partir de **10 %** entre son bas et son haut, **extension comprise**.
+  Les jambes sont suivies dès 5 %, car une jambe de 7 % peut atteindre 10 % par une déviation.
 - **Zone de déviation** : entre 0 et -0,3 au-dessus du haut, entre 1 et 1,3 sous le bas.
-  - Tant que le prix est en déviation, le range **ne bouge pas**.
-  - Quand une bougie **clôture de nouveau dans le range**, le haut (ou le bas) est étendu au point
-    extrême atteint pendant la déviation, et tous les niveaux sont recalculés.
-  - Une mèche au-delà de -0,3 avec une clôture qui reste en deçà ne tue pas le range.
-- **Mort** : une clôture au-delà de -0,3 ou de 1,3.
+  - Tant que le prix est en déviation, le range ne bouge pas.
+  - Quand une bougie clôture de nouveau dans le range, le haut (ou le bas) est étendu au point extrême
+    atteint pendant la déviation.
+- **Mort** : une clôture au-delà de -0,3 ou de 1,3 de **ce** range. Une même bougie peut tuer plusieurs
+  ranges imbriqués.
+- **Ranges récents seulement** : jambes finies depuis moins de ≈ 3 ans en W, 2 ans en D, 1 an en 4h.
+- **Gros mouvement** (au moins 3 fois un mouvement habituel) : signalé quand la jambe part de la fin d'un
+  gros mouvement (« après gros mouvement ») ou le termine (« dernière jambe d'un gros mouvement »).
 
 ### 4. Les touches
 - Le haut et le bas qui forment le range sont la **1re touche** de chaque côté. Les deux côtés sont
@@ -129,15 +112,15 @@ rapport indique où il a été trouvé.
 |---|---|
 | Actifs | S&P 500 + top 20 crypto |
 | Unités de temps du range | W, D et 4h, chacune à part |
-| Petits ranges à l'intérieur | Garder le grand range jusqu'à sa mort |
-| Quels ranges | Le premier range après un gros mouvement, qui arrive juste avant le range |
+| Petits ranges à l'intérieur | Des ranges dans des ranges : chaque jambe du Zig Zag est un range (10/11/2026) |
+| Quels ranges | Toutes les jambes ; le gros mouvement est seulement signalé |
 | Gros mouvement | Au moins 3 fois un mouvement habituel de l'actif |
 | Durée maximale | Aucune (tu juges sur les alertes) |
 | Taille du range de départ | Au moins 10 % entre son bas et son haut |
 | 1re touche | Le haut et le bas du range comptent ; les deux côtés sont suivis |
 | Décalage | Décaler sur la mèche et recalculer tous les niveaux |
 | Mèche « importante » | Au moins 40 % de la hauteur de la bougie |
-| Notification de la nuit | Liste des modèles en cours (au moins 2 touches d'un côté), nom entre parenthèses, 🆕 pour ceux qui n'étaient pas dans la liste de la veille ; 🔔 alerte (2 touches + retour au milieu), ⏳ touche en cours |
+| Notification de la nuit | Ranges valides d'au moins 10 % avec 2 touches d'un côté suivies d'un retour au milieu et 1 touche de l'autre ; nom entre parenthèses ; 🆕 pour ceux qui n'étaient pas dans la liste de la veille |
 
 ## Précisions ajoutées (à valider)
 
@@ -158,4 +141,5 @@ rapport indique où il a été trouvé.
   un retour au 0,5 après chaque touche, et la 2e touche suivie d'un retour au milieu déclenche l'alerte.
 - Les 3e touches sont comptées dans le rapport, mais elles n'envoient pas d'alerte.
 - **Volume d'alertes.** Sans la règle du gros mouvement, le passage complet du 08/11/2026 trouvait
-  104 alertes sur 5 jours. La règle du premier range après un gros mouvement en garde beaucoup moins.
+  104 alertes sur 5 jours ; la sélection actuelle (2 touches d'un côté + retour au milieu, 1 de l'autre,
+  10 % minimum) est plus stricte.

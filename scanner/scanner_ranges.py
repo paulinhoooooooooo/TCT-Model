@@ -60,6 +60,9 @@ HISTO_4H_JOURS = 200       # profondeur de l'historique 4 heures (≈ 270 bougie
 HISTO_4H_CRYPTO = 365      # la crypto tient en une seule requête groupée
 TRAVAILLEURS = 4           # téléchargements en parallèle (débit Alpaca partagé : 200 requêtes / min)
 MAX_FENETRE_5M = 400       # jours : au-delà, pas de recherche en 5 min (fenêtre trop longue)
+BLOC_5M_JOURS = 60         # actions : 5 min des 60 derniers jours téléchargés une fois par actif
+MAX_BOUGIES_FENETRE = 3000 # une unité de temps fine n'est pas consultée sur une fenêtre plus longue que
+                           # 3 000 de ses bougies (ex. 5 min : ≈ 10 jours en crypto) : trop fin pour la jambe
 JOURS_ALERTE = 5           # une alerte plus ancienne n'est plus envoyée
 SUIVI_SIGNALES = 60         # jours : modèles déjà signalés encore montrés dans le rapport
 GARDE_ALERTES = 90         # jours pendant lesquels on se souvient d'une alerte envoyée
@@ -334,7 +337,7 @@ class Actif:
     h4: pd.DataFrame
     maintenant: pd.Timestamp
     http: Optional[ap.Http] = None
-    _cinq: list = field(default_factory=list)   # [(debut, fin, DataFrame [t, ...])]
+    _cinq: list = field(default_factory=list)   # [(ut, debut, fin, DataFrame)] déjà téléchargés
     _series: dict = field(default_factory=dict)
     telechargements: int = 0
 
@@ -351,12 +354,16 @@ class Actif:
         return self._series[ut]
 
     def _barres_5m(self, debut: pd.Timestamp, fin: pd.Timestamp) -> pd.DataFrame:
-        for d, f, df in self._cinq:
-            if d <= debut and fin <= f:
+        for u, d, f, df in self._cinq:
+            if u == "5m-brut" and d <= debut and fin <= f:
                 return df[(df["t"] >= debut) & (df["t"] < fin)]
         if self.http is None or (fin - debut).days > MAX_FENETRE_5M:
             return pd.DataFrame(columns=["t", "open", "high", "low", "close"])
-        d, f = debut - pd.Timedelta(days=1), min(fin + pd.Timedelta(days=1), self.maintenant)
+        if debut >= self.maintenant - pd.Timedelta(days=BLOC_5M_JOURS):
+            # fenêtre récente : un seul bloc de 5 min des derniers jours, réutilisé ensuite
+            d, f = self.maintenant - pd.Timedelta(days=BLOC_5M_JOURS + 1), self.maintenant
+        else:
+            d, f = debut - pd.Timedelta(days=1), min(fin + pd.Timedelta(days=1), self.maintenant)
         params = {"timeframe": "5Min", "start": _iso(d), "end": _iso(f)}
         self.telechargements += 1
         if self.crypto:
@@ -364,19 +371,46 @@ class Actif:
         else:
             rows = ap.alpaca_query(self.http, "bars", [self.symbole], {**params, "adjustment": "all"})
             df = seance_actions(_cadre(rows.get(self.symbole, [])))
-        self._cinq.append((d, f, df))
+        self._cinq.append(("5m-brut", d, f, df))
         return df[(df["t"] >= debut) & (df["t"] < fin)]
 
     def barres(self, ut: str, debut: pd.Timestamp, fin: pd.Timestamp) -> pd.DataFrame:
         """Bougies terminées de l'unité de temps `ut` qui commencent dans [debut, fin)."""
+        if ut in MINUTES and ut != "4h":
+            par_jour = 24 * 60 / MINUTES[ut] if self.crypto else (FERMETURE - OUVERTURE) / MINUTES[ut]
+            if (fin - debut).total_seconds() / 86400 * par_jour > MAX_BOUGIES_FENETRE:
+                return pd.DataFrame(columns=["start", "end", "open", "high", "low", "close"])
         if ut in ("W", "D"):
             df = self.serie(ut)
         elif ut == "4h" and not self.h4.empty and self.h4["start"].iloc[0] <= debut:
             df = self.serie("4h")
+        elif self.crypto:
+            df = self._barres_binance(ut, debut, fin)   # Binance donne chaque unité de temps directement
         else:
             cinq = self._barres_5m(debut, fin)
             df = terminees(agreger(cinq, MINUTES[ut], not self.crypto), self.maintenant)
         return df[(df["start"] >= debut) & (df["start"] < fin)].reset_index(drop=True)
+
+    def _barres_binance(self, ut: str, debut: pd.Timestamp, fin: pd.Timestamp) -> pd.DataFrame:
+        """Crypto : bougies Binance de l'unité de temps demandée (1h, 30 min…), sans passer par le 5 min
+        (jusqu'à 12 fois moins de bougies à télécharger), gardées pour les fenêtres suivantes."""
+        for u, d, f, df in self._cinq:
+            if u == ut and d <= debut and fin <= f:
+                return df
+        if (fin - debut).days > MAX_FENETRE_5M:
+            return pd.DataFrame(columns=["start", "end", "open", "high", "low", "close"])
+        bloc = pd.Timedelta(minutes=MINUTES[ut] * MAX_BOUGIES_FENETRE)
+        if debut >= self.maintenant - bloc:
+            # fenêtre récente : un seul bloc des 3 000 dernières bougies, réutilisé ensuite
+            d, f = self.maintenant - bloc - pd.Timedelta(days=1), self.maintenant
+        else:
+            d, f = debut - pd.Timedelta(days=1), min(fin + pd.Timedelta(days=1), self.maintenant)
+        self.telechargements += 1
+        brut = _cadre(binance_klines(http_binance(), self.symbole, ut, d, f))
+        df = terminees(brut.assign(start=brut["t"], end=brut["t"] + pd.Timedelta(minutes=MINUTES[ut]))
+                       [["start", "end", "open", "high", "low", "close"]], self.maintenant)
+        self._cinq.append((ut, d, f, df))
+        return df
 
 
 def charger_actifs(actions: list[str], cryptos: list[str], maintenant: pd.Timestamp,
@@ -472,6 +506,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         "vivant": rng.vivant, "mort_le": _jour_iso(df.at[rng.mort, "end"]) if rng.mort is not None else "",
         "sens_mort": rng.sens_mort or "", "cours": dernier,
         "position": (rng.haut - dernier) / hauteur if hauteur > 0 else np.nan,   # 0 = haut, 1 = bas
+        "taille": rng.taille,                                                     # 0,10 = 10 %
         "derniere_bougie": _jour_iso(df["end"].iloc[-1]),
         "haut_date": _quand(df, rng.barre_haut, ut, actif.crypto),
         "bas_date": _quand(df, rng.barre_bas, ut, actif.crypto),
@@ -519,12 +554,11 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
         def recalcul(cote, barre_extreme, barre_milieu, haut, bas, df=df, ut=ut):
             return mr.seuil_cote(df, ut, actif.barres, cote, barre_extreme, barre_milieu, haut, bas)
 
-        types = ("apres", "jambe") if mouvement_min else ("apres",)
-        for type_range in types:                    # deux ranges suivis séparément par gros mouvement
-            for rng in mr.detecter_ranges(df, seuils=seuils, mouvement_min=mouvement_min, recalcul=recalcul,
-                                          type_range=type_range):
-                if rng.vivant or df.at[rng.mort, "end"] >= limite:
-                    lignes.append(decrire(actif, ut, df, rng))
+        # Un range par jambe du Zig Zag : des ranges dans des ranges, chacun suivi pour lui-même
+        for rng in mr.ranges_par_jambe(df, seuils=seuils, recalcul=recalcul, recul=mr.RECUL_JAMBES.get(ut),
+                                       mouvement_min=mouvement_min or mr.MOUVEMENT_MIN):
+            if rng.vivant or df.at[rng.mort, "end"] >= limite:
+                lignes.append(decrire(actif, ut, df, rng))
     return lignes
 
 
@@ -585,11 +619,13 @@ def _d(ln: dict, cote: str) -> str:
     return f" ({quand})" if isinstance(quand, str) and quand else ""
 
 
-TYPES_RANGE = {"apres": "après le mouvement", "jambe": "dernière jambe"}
+TYPES_RANGE = {"apres": "après gros mouvement", "jambe": "dernière jambe d'un gros mouvement",
+               "apres+jambe": "après un gros mouvement et dernière jambe du suivant", "": "range"}
 
 
 def _type(ln: dict) -> str:
-    return TYPES_RANGE.get(ln.get("type_range", "apres"), "")
+    t = ln.get("type_range", "")
+    return TYPES_RANGE.get(t if isinstance(t, str) else "", "range")
 
 
 def _dates(ln: dict) -> str:
@@ -743,9 +779,21 @@ def cle_range(ln: dict) -> str:
     return f"{ln['actif']}|{ln['ut']}|{ln.get('type_range', 'apres')}|{ln['debut_impulsion']}|{ln['fin_impulsion']}"
 
 
-def modeles_en_cours(lignes: list[dict]) -> list[dict]:
-    """Ranges vivants avec au moins 2 touches d'un côté (alerte faite ou 2e touche en cours)."""
-    return [ln for ln in lignes if ln["vivant"] and max(ln["haut_touches"], ln["bas_touches"]) >= 2]
+def cote_modele(ln: dict) -> Optional[str]:
+    """Côté qui a fait 2 touches suivies d'un retour au milieu, l'autre côté n'en ayant qu'une
+    (« haut » = distribution, « bas » = accumulation) ; None sinon."""
+    for cote, autre in (("haut", "bas"), ("bas", "haut")):
+        if (ln[f"{cote}_touches"] == 2 and ln[f"{cote}_retour_milieu"] and ln[f"{autre}_touches"] == 1
+                and ln.get(f"{cote}_alerte_ts") is not None):
+            return cote
+    return None
+
+
+def modeles_en_cours(lignes: list[dict], range_min: float = mr.RANGE_MIN) -> list[dict]:
+    """Ranges à envoyer : valides et vivants, d'au moins 10 % (extension comprise), avec 2 touches d'un
+    côté suivies d'un retour au milieu et 1 touche de l'autre côté."""
+    return [ln for ln in lignes if ln["vivant"] and cote_modele(ln) is not None
+            and ln.get("taille", 1.0) >= range_min]
 
 
 def messages_modeles(modeles: list[dict], maintenant: pd.Timestamp, veille: Optional[set] = None,
@@ -765,9 +813,11 @@ def messages_modeles(modeles: list[dict], maintenant: pd.Timestamp, veille: Opti
 
     def ligne(ln):
         nouveau = "🆕 " if cle_range(ln) not in veille else ""
+        cote = cote_modele(ln) or ("haut" if ln["haut_touches"] > ln["bas_touches"] else "bas")
+        modele = f"{mr.MODELE[cote]} (2 touches en {cote}, retour au milieu)"
+        gros = f" · {_type(ln)}" if ln.get("type_range") else ""
         return (f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
-                f"{modele_du_range(ln)} · {_type(ln)} · {_dates(ln)} · "
-                f"touches haut {etat(ln, 'haut')} / bas {etat(ln, 'bas')}")
+                f"{modele} · {_dates(ln)}{gros}")
 
     blocs = []
     for ut in UTS:
@@ -775,8 +825,8 @@ def messages_modeles(modeles: list[dict], maintenant: pd.Timestamp, veille: Opti
                        key=lambda ln: (cle_range(ln) in veille, ln["actif"]))
         if du_ut:
             blocs.append((f"**{ut}**", [ligne(ln) for ln in du_ut]))
-    legende = ("🆕 pas dans la liste d'hier · 🔔 2 touches + retour au milieu · ⏳ touche en cours, "
-               "retour au milieu attendu · modèle complet à la 3e touche")
+    legende = ("🆕 pas dans la liste d'hier · ranges valides d'au moins 10 % : 2 touches d'un côté suivies "
+               "d'un retour au milieu, 1 touche de l'autre · modèle complet à la 3e touche")
     if lien:
         legende += f"\nRapport complet : {lien}"
     messages, courant = [], []

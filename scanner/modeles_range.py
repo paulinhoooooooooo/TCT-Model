@@ -75,7 +75,9 @@ TOUCHES_MODELE = 3       # modèle complet à la 3e touche : le range s'arrête 
 MOUVEMENT_MIN = 3.0      # gros mouvement : au moins 3 fois un mouvement habituel
 NB_MOUVEMENTS = 20       # mouvement habituel : médiane des 20 derniers mouvements du Zig Zag
 RECUL_MAX = 250          # bougies : recul maximal pour trouver le début d'un gros mouvement
-RANGE_MIN = 0.10         # range de départ : au moins 10 % de rendement entre son bas et son haut
+RANGE_MIN = 0.10         # un range compte à partir de 10 % entre son bas et son haut (extension comprise)
+JAMBE_MIN = 0.05         # jambes suivies dès 5 % : une jambe de 7 % peut atteindre 10 % par une déviation
+RECUL_JAMBES = {"W": 156, "D": 500, "4h": 1500}   # jambes récentes seulement (≈ 3 ans, 2 ans, 1 an)
 
 CASCADES = {
     "W": ["W", "D", "4h", "1h", "30m", "15m", "5m"],
@@ -182,6 +184,11 @@ class RangeTCT:
     @property
     def vivant(self) -> bool:
         return self.mort is None
+
+    @property
+    def taille(self) -> float:
+        """Rendement entre le bas et le haut actuels du range (extension comprise) : 0,10 = 10 %."""
+        return self.haut / self.bas - 1 if self.bas > 0 else 0.0
 
     def cote_extreme(self, cote: str) -> Pivot:
         """Pivot qui forme la 1re touche de ce côté."""
@@ -361,6 +368,66 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
             continue
         i += 1
     return ranges
+
+
+def ranges_par_jambe(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
+                     seuils: Optional[Callable[[RangeTCT], dict]] = None,
+                     recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None,
+                     jambe_min: float = JAMBE_MIN, recul: Optional[int] = None,
+                     mouvement_min: float = MOUVEMENT_MIN) -> list[RangeTCT]:
+    """Un range par jambe du Zig Zag (entre ses deux points), comme sur les schémas du fondateur : des
+    ranges vivent dans des ranges, chacun est suivi pour lui-même.
+
+      * jambe d'au moins `jambe_min` (5 %) : une jambe de 7 % peut atteindre 10 % par une déviation ;
+      * validé au retour à son 0,5 après son deuxième point (sans dépasser ce point avant) ;
+      * puis déviation, extension, mort, touches et alertes propres à ce range (_vie) ;
+      * `recul` : seules les jambes qui finissent dans les `recul` dernières bougies sont suivies.
+    `type_range` signale un gros mouvement : « apres » si la jambe part de la fin d'un gros mouvement,
+    « jambe » si elle termine un gros mouvement (« apres+jambe » si les deux)."""
+    o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    n = len(c)
+    if pivots is None:
+        pivots = zigzag(h, l, c, o)
+    debut = 0 if recul is None else n - recul
+    out: list[RangeTCT] = []
+    for k in range(len(pivots) - 1):
+        a, b = pivots[k], pivots[k + 1]
+        if b.barre < debut or a.type == b.type:
+            continue
+        haut0, bas0 = max(a.prix, b.prix), min(a.prix, b.prix)
+        if bas0 <= 0 or haut0 / bas0 - 1 < jambe_min:
+            continue
+        mid = (haut0 + bas0) / 2
+        j = None
+        for t in range(b.barre + 1, n):
+            if (b.type == "haut" and h[t] > b.prix) or (b.type == "bas" and l[t] < b.prix):
+                break                              # la jambe continue : pas (encore) de range
+            if (b.type == "haut" and l[t] <= mid) or (b.type == "bas" and h[t] >= mid):
+                j = t
+                break
+        if j is None:
+            continue
+        v = max(j, b.confirme)
+        croise = a.barre + 1
+        while croise < b.barre and not ((a.type == "bas" and h[croise] >= mid) or
+                                        (a.type == "haut" and l[croise] <= mid)):
+            croise += 1
+        mv_a = mouvement_vers(pivots, k, h, l)
+        mv_b = mouvement_vers(pivots, k + 1, h, l)
+        gros_a = mv_a is not None and mv_a.fois >= mouvement_min
+        gros_b = mv_b is not None and mv_b.fois >= mouvement_min
+        type_range = "+".join(t for t, g in (("apres", gros_a), ("jambe", gros_b)) if g)
+        rng = RangeTCT(a=a, b=b, milieu_atteint=j, validation=v, croisement_a=croise, haut0=haut0, bas0=bas0,
+                       mouvement=mv_a if gros_a else (mv_b if gros_b else None), type_range=type_range)
+        _vie(rng, o, h, l, c, None)
+        if rng.mort is not None and rng.mort <= v:
+            continue                               # mort avant d'être validé
+        if seuils is not None:
+            s_ = seuils(rng)                       # None : range sans intérêt (mort depuis longtemps)
+            if s_:
+                _vie(rng, o, h, l, c, s_, recalcul)
+        out.append(rng)
+    return out
 
 
 def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],

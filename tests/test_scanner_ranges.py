@@ -55,7 +55,7 @@ def ligne(actif="JNJ", ut="D", alerte=None, vivant=True, touches=2, arme=True):
             "sens_mort": "", "cours": 276.2, "position": 0.1, "derniere_bougie": "2026-11-06",
             "mouvement_debut": "2026-03-02", "mouvement_prix_debut": 683.27, "mouvement_fin": "2026-05-06",
             "mouvement_prix_fin": 494.0, "mouvement_pct": -27.7, "mouvement_fois": 4.9,
-            "haut_date": "30/10/26", "bas_date": "22/06/26"}
+            "haut_date": "30/10/26", "bas_date": "22/06/26", "type_range": "apres", "taille": 0.25}
     for cote in mr.COTES:
         a = alerte if cote == "haut" else None
         base.update({f"{cote}_touches": touches if cote == "haut" else 1, f"{cote}_retour_milieu": arme,
@@ -94,14 +94,14 @@ def test_rapport_et_notification():
     nouvelles = sr.alertes([al], MAINTENANT)
     texte = sr.rapport([al, attente], nouvelles, MAINTENANT, 2, [])
     assert "Alertes : 2 touches + retour au milieu" in texte
-    assert "**JNJ** (Johnson & Johnson) | D · après le mouvement | distribution" in texte and "🆕" in texte
-    assert "**AAPL** (Apple Inc.) | 4h · après le mouvement | distribution" in texte   # 2e touche en cours
+    assert "**JNJ** (Johnson & Johnson) | D · après gros mouvement | distribution" in texte and "🆕" in texte
+    assert "**AAPL** (Apple Inc.) | 4h · après gros mouvement | distribution" in texte   # 2e touche en cours
     assert "zone 265,90–268,10 (D)" in texte
     assert "baisse −27,7 % (×4,9) du 02/03/2026 au 06/05/2026" in texte
     titre, corps = sr.message_notification(nouvelles, "https://exemple/rapport")
     assert titre == "Ranges : 1 modèle à 2 touches"
     assert "**D**" in corps
-    assert "JNJ · distribution · après le mouvement · haut 30/10/26 · bas 22/06/26 · après baisse −28 %" in corps
+    assert "JNJ · distribution · après gros mouvement · haut 30/10/26 · bas 22/06/26 · après baisse −28 %" in corps
     assert "282" not in corps                                         # plus de prix dans la notification
     assert "https://exemple/rapport" in corps
     beaucoup = [dict(nouvelles[0], actif=f"X{i}") for i in range(70)]
@@ -137,7 +137,7 @@ def test_message_ranges_en_cours():
     attente = ligne(actif="AAPL", ut="4h", touches=2, arme=False)
     titre, corps = sr.message_ranges_en_cours([al, attente, ligne(actif="MSFT", vivant=False)], MAINTENANT)
     assert titre == "Ranges en cours (2)"
-    assert "JNJ · distribution · après le mouvement · haut 30/10/26 · bas 22/06/26 · touches haut 🔔2 / bas 1" in corps
+    assert "JNJ · distribution · après gros mouvement · haut 30/10/26 · bas 22/06/26 · touches haut 🔔2 / bas 1" in corps
     assert "AAPL · distribution" in corps and "touches haut ⏳2" in corps and "MSFT" not in corps
     assert "276" not in corps
 
@@ -149,13 +149,16 @@ def test_cadre_accepte_les_prix_en_texte_de_binance():
 
 def test_liste_des_modeles_en_cours_avec_nom_et_nouveaux():
     vue_hier = ligne(alerte=MAINTENANT - pd.Timedelta(days=1))
-    nouveau = dict(ligne(actif="BSX", ut="4h", touches=2, arme=False), nom="Boston Scientific")
-    un_seul = dict(ligne(actif="AAPL"), haut_touches=1)                 # 1 touche de chaque côté : pas listé
-    modeles = sr.modeles_en_cours([vue_hier, nouveau, un_seul])
+    nouveau = dict(ligne(actif="BSX", ut="4h", alerte=MAINTENANT - pd.Timedelta(days=2)), nom="Boston Scientific")
+    sans_retour = ligne(actif="AAPL", touches=2, arme=False)            # 2e touche sans retour au milieu
+    trop_petit = dict(ligne(actif="MSFT", alerte=MAINTENANT), taille=0.08)
+    deux_deux = dict(ligne(actif="NVDA", alerte=MAINTENANT), bas_touches=2)
+    modeles = sr.modeles_en_cours([vue_hier, nouveau, sans_retour, trop_petit, deux_deux])
     assert [m["actif"] for m in modeles] == ["JNJ", "BSX"]
     (titre, corps), = sr.messages_modeles(modeles, MAINTENANT, veille={sr.cle_range(vue_hier)})
     assert titre == "Modèles en cours : 2 (dont 1 🆕)"
-    assert "🆕 BSX (Boston Scientific) · distribution · après le mouvement · haut 30/10/26" in corps
+    assert ("🆕 BSX (Boston Scientific) · distribution (2 touches en haut, retour au milieu) · "
+            "haut 30/10/26 · bas 22/06/26 · après gros mouvement") in corps
     assert "\nJNJ (" in corps and "🆕 JNJ" not in corps
 
 

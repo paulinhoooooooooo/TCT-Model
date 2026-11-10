@@ -275,3 +275,32 @@ def test_range_de_la_derniere_jambe_du_gros_mouvement():
     # le range « après » le mouvement est différent : 99,8 -> sommet de la réaction (118,2), validé à 109
     (apres,) = mr.detecter_ranges(df)
     assert apres.bas0 == pytest.approx(99.8) and apres.haut0 == pytest.approx(118.2)
+
+
+# --- Un range par jambe du Zig Zag (ranges dans des ranges) ----------------------------------------
+
+def test_un_range_par_jambe_et_ranges_imbriques():
+    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR)
+    ranges = mr.ranges_par_jambe(df)
+    par_points = {(round(r.haut0, 1), round(r.bas0, 1)): r for r in ranges}
+    grand = par_points[(120.2, 99.8)]                                  # la hausse 99,8 -> 120,2
+    assert grand.vivant and grand.cotes["haut"].touches == 2 and grand.cotes["haut"].alerte is not None
+    assert (120.2, 108.8) in par_points                                # le repli forme un range dans le range
+    petit = par_points[(105.2, 99.8)]                                  # 5,4 % : suivi, mais tué par la hausse
+    assert petit.mort is not None and petit.sens_mort == "haut"
+
+
+def test_jambe_sous_5_pourcent_ignoree_et_10_pourcent_avec_extension():
+    df = barres(BAISSE + HAUSSE + REPLI)
+    assert all(r.haut0 / r.bas0 - 1 >= mr.JAMBE_MIN for r in mr.ranges_par_jambe(df))
+    rng = [r for r in mr.ranges_par_jambe(barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR))
+           if r.haut0 == pytest.approx(120.2) and r.bas0 == pytest.approx(108.8)][0]
+    assert rng.haut0 / rng.bas0 - 1 == pytest.approx(0.1048, abs=1e-3)
+    assert rng.taille >= rng.haut0 / rng.bas0 - 1                       # l'extension peut l'agrandir
+
+
+def test_chaque_range_meurt_seul():
+    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR + SORTIE)
+    ranges = {(round(r.haut0, 1), round(r.bas0, 1)): r for r in mr.ranges_par_jambe(df)}
+    assert ranges[(120.2, 99.8)].mort is not None                      # clôture au-delà de son -0,3
+    assert ranges[(120.2, 108.8)].mort is not None                     # et de celui du range intérieur
