@@ -15,9 +15,10 @@ Range
   * Deux ranges sont suivis séparément pour chaque gros mouvement : celui « après » le mouvement
     (ci-dessous) et celui de sa « dernière jambe » (du dernier creux du Zig Zag au sommet qui termine le
     mouvement, ou l'inverse), validé lui aussi au retour au 0,5.
-  * Seul le PREMIER range après un gros mouvement est suivi. Après la mort d'un range, le mouvement
-    suivant n'est mesuré qu'à partir de cette mort : dans une tendance, il faut un nouveau gros
-    mouvement pour former le range suivant. Il part du point où le gros mouvement se
+  * Seul le PREMIER range après un gros mouvement est suivi. Après un range cassé (clôture au-delà de
+    -0,3 ou 1,3), le mouvement suivant n'est mesuré qu'à partir de la cassure : dans une tendance, il faut
+    un nouveau gros mouvement pour former le range suivant. Un range terminé par ses 3 touches ne coupe
+    pas la mesure. Il part du point où le gros mouvement se
     termine (1 après une baisse, 0 après une hausse) et va jusqu'à l'extrême de la première réaction.
     Niveaux du retracement de Fibonacci : 0 = haut, 1 = bas, 0,5 = milieu, extensions -0,3 et 1,3.
   * Le range de départ doit faire au moins 10 % de rendement entre son bas et son haut (haut / bas - 1).
@@ -271,6 +272,7 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
     milieu_j: Optional[int] = None
     perime = False
     mort_a = -1
+    cassure_a = -1          # dernière mort par cassure : le gros mouvement suivant se mesure après elle
     i = 0
     while i < n:
         while p_idx < len(pivots) and pivots[p_idx].confirme <= i:
@@ -282,7 +284,7 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                 continue
             nouveau = None
             if mouvement_min is not None:
-                mv = mouvement_vers(pivots, k_p, h, l, depuis=max(mort_a, 0))
+                mv = mouvement_vers(pivots, k_p, h, l, depuis=max(cassure_a, 0))
                 if mv is not None and mv.fois >= mouvement_min:
                     ancre, ancre_mv = p, mv          # un gros mouvement se termine ici
                     if type_range == "jambe":
@@ -353,6 +355,8 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
             if rng.mort is None:
                 break
             mort_a = rng.mort
+            if rng.sens_mort in ("haut", "bas"):  # cassure (et non modèle complet à 3 touches)
+                cassure_a = rng.mort
             i = rng.mort + 1
             continue
         i += 1
