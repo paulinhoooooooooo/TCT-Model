@@ -594,7 +594,7 @@ def alertes(lignes: list[dict], maintenant: pd.Timestamp, recent_jours: int = JO
             continue
         for cote in mr.COTES:
             ts = ln[f"{cote}_alerte_ts"]
-            if ts is None or ts < maintenant - pd.Timedelta(days=recent_jours):
+            if not cote_suivie(ln, cote) or ts is None or ts < maintenant - pd.Timedelta(days=recent_jours):
                 continue
             ident = (f"{ln['actif']}|{ln['ut']}|{cote}|{ln['debut_impulsion']}|{ln['fin_impulsion']}"
                      f"|{ln.get('type_range', 'apres')}")
@@ -716,6 +716,8 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
     actives = []      # alerte plus ancienne, range toujours vivant
     for ln in vivants:
         for cote in mr.COTES:
+            if not cote_suivie(ln, cote):            # actions : pas de distribution
+                continue
             t, arme, al = ln[f"{cote}_touches"], ln[f"{cote}_retour_milieu"], ln[f"{cote}_alerte_ts"]
             if t == 2 and not arme:
                 attente.append((ln, cote))
@@ -841,11 +843,21 @@ def cote_modele(ln: dict) -> Optional[str]:
     return None
 
 
+def cote_suivie(ln: dict, cote: str) -> bool:
+    """Actions : seulement l'accumulation (2 touches en bas). Cryptos : accumulation et distribution."""
+    return ln.get("classe") == "crypto" or cote == "bas"
+
+
 def modeles_en_cours(lignes: list[dict], range_min: float = mr.RANGE_MIN) -> list[dict]:
     """Ranges à envoyer : valides et vivants, d'au moins 10 % (extension comprise), avec 2 touches d'un
-    côté suivies d'un retour au milieu et 1 touche de l'autre côté."""
-    return [ln for ln in lignes if ln["vivant"] and cote_modele(ln) is not None
-            and ln.get("taille", 1.0) >= range_min]
+    côté suivies d'un retour au milieu et 1 touche de l'autre côté ; accumulations seulement pour les
+    actions, accumulations et distributions pour les cryptos."""
+    out = []
+    for ln in lignes:
+        cote = cote_modele(ln) if ln["vivant"] else None
+        if cote is not None and cote_suivie(ln, cote) and ln.get("taille", 1.0) >= range_min:
+            out.append(ln)
+    return out
 
 
 def messages_modeles(modeles: list[dict], maintenant: pd.Timestamp, veille: Optional[set] = None,

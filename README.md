@@ -3,7 +3,7 @@
 Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
 stables, cours Binance). Chaque jambe du Zig Zag forme un range (des ranges dans des ranges), en
 **D et 4h**. Il envoie sur le téléphone (ntfy) les ranges **valides d'au moins 10 %** qui ont fait
-**2 touches d'un côté suivies d'un retour au milieu, et 1 touche de l'autre**, avec le nom de l'action
+**2 touches d'un côté suivies d'un retour au milieu, et 1 touche de l'autre** (accumulations seulement pour les actions, accumulations et distributions pour les cryptos), avec le nom de l'action
 ou de la crypto entre parenthèses et 🆕 devant ceux qui n'étaient pas dans la liste de la veille.
 
 Règles complètes : [`docs/REGLES.md`](docs/REGLES.md).

@@ -48,7 +48,7 @@ def test_semaines_terminees_seulement():
     assert sr.terminees(sem, maintenant)["end"].iloc[0] == pd.Timestamp("2026-10-30 16:00", tz=sr.NY)
 
 
-def ligne(actif="JNJ", ut="D", alerte=None, vivant=True, touches=2, arme=True):
+def ligne(actif="JNJ", ut="D", alerte=None, vivant=True, touches=2, arme=True, sens="haut"):
     base = {"actif": actif, "classe": "action", "ut": ut, "debut_impulsion": "2026-06-22", "prix_debut": 226.4,
             "fin_impulsion": "2026-07-07", "prix_fin": 268.1, "valide_le": "2026-07-15", "haut": 282.0,
             "milieu": 254.2, "bas": 226.4, "ext_haut": 298.7, "ext_bas": 209.7, "vivant": vivant, "mort_le": "",
@@ -57,8 +57,8 @@ def ligne(actif="JNJ", ut="D", alerte=None, vivant=True, touches=2, arme=True):
             "mouvement_prix_fin": 494.0, "mouvement_pct": -27.7, "mouvement_fois": 4.9,
             "haut_date": "30/10/26", "bas_date": "22/06/26", "type_range": "apres", "taille": 0.25}
     for cote in mr.COTES:
-        a = alerte if cote == "haut" else None
-        base.update({f"{cote}_touches": touches if cote == "haut" else 1, f"{cote}_retour_milieu": arme,
+        a = alerte if cote == sens else None
+        base.update({f"{cote}_touches": touches if cote == sens else 1, f"{cote}_retour_milieu": arme,
                      f"{cote}_alerte_le": a.strftime("%Y-%m-%d") if a is not None else "", f"{cote}_alerte_ts": a,
                      f"{cote}_zone_bas": 265.9, f"{cote}_zone_haut": 268.1, f"{cote}_zone_ut": "D",
                      f"{cote}_liquidite": np.nan, f"{cote}_liquidite_ut": ""})
@@ -69,18 +69,21 @@ MAINTENANT = pd.Timestamp("2026-11-08 01:30", tz="UTC")
 
 
 def test_alertes_recentes_et_ranges_vivants_seulement():
-    recente = ligne(alerte=MAINTENANT - pd.Timedelta(days=2))
-    ancienne = ligne(actif="AAPL", alerte=MAINTENANT - pd.Timedelta(days=20))
-    morte = ligne(actif="MSFT", alerte=MAINTENANT - pd.Timedelta(days=1), vivant=False)
+    recente = ligne(alerte=MAINTENANT - pd.Timedelta(days=2), sens="bas")
+    ancienne = ligne(actif="AAPL", alerte=MAINTENANT - pd.Timedelta(days=20), sens="bas")
+    morte = ligne(actif="MSFT", alerte=MAINTENANT - pd.Timedelta(days=1), vivant=False, sens="bas")
     sans = ligne(actif="NVDA")
-    out = sr.alertes([recente, ancienne, morte, sans], MAINTENANT)
-    assert [a["actif"] for a in out] == ["JNJ"]
-    assert out[0]["modele"] == "distribution" and out[0]["id"] == "JNJ|D|haut|2026-06-22|2026-07-07|apres"
+    distribution_action = ligne(actif="KO", alerte=MAINTENANT - pd.Timedelta(days=1))      # écartée
+    distribution_crypto = dict(ligne(actif="BTC/USDT", alerte=MAINTENANT - pd.Timedelta(days=1)), classe="crypto")
+    out = sr.alertes([recente, ancienne, morte, sans, distribution_action, distribution_crypto], MAINTENANT)
+    assert [a["actif"] for a in out] == ["BTC/USDT", "JNJ"]
+    assert out[1]["modele"] == "accumulation" and out[1]["id"] == "JNJ|D|bas|2026-06-22|2026-07-07|apres"
+    assert out[0]["modele"] == "distribution"
 
 
 def test_une_alerte_n_est_envoyee_qu_une_fois():
-    a = sr.alertes([ligne(alerte=MAINTENANT - pd.Timedelta(days=1))], MAINTENANT)
-    assert sr.nouvelles_alertes(a, {}) == a
+    a = sr.alertes([ligne(alerte=MAINTENANT - pd.Timedelta(days=1), sens="bas")], MAINTENANT)
+    assert len(a) == 1 and sr.nouvelles_alertes(a, {}) == a
     etat = sr.etat_suivant({}, a, MAINTENANT)
     assert sr.nouvelles_alertes(a, etat) == []
     # au bout de 90 jours la mémoire est purgée
@@ -89,19 +92,19 @@ def test_une_alerte_n_est_envoyee_qu_une_fois():
 
 
 def test_rapport_et_notification():
-    al = ligne(alerte=MAINTENANT - pd.Timedelta(days=1))
-    attente = ligne(actif="AAPL", ut="4h", touches=2, arme=False)
+    al = ligne(alerte=MAINTENANT - pd.Timedelta(days=1), sens="bas")
+    attente = ligne(actif="AAPL", ut="4h", touches=2, arme=False, sens="bas")
     nouvelles = sr.alertes([al], MAINTENANT)
     texte = sr.rapport([al, attente], nouvelles, MAINTENANT, 2, [])
     assert "Alertes : 2 touches + retour au milieu" in texte
-    assert "**JNJ** (Johnson & Johnson) | D · après gros mouvement | distribution" in texte and "🆕" in texte
-    assert "**AAPL** (Apple Inc.) | 4h · après gros mouvement | distribution" in texte   # 2e touche en cours
+    assert "**JNJ** (Johnson & Johnson) | D · après gros mouvement | accumulation" in texte and "🆕" in texte
+    assert "**AAPL** (Apple Inc.) | 4h · après gros mouvement | accumulation" in texte   # 2e touche en cours
     assert "zone 265,90–268,10 (D)" in texte
     assert "baisse −27,7 % (×4,9) du 02/03/2026 au 06/05/2026" in texte
     titre, corps = sr.message_notification(nouvelles, "https://exemple/rapport")
     assert titre == "Ranges : 1 modèle à 2 touches"
     assert "**D**" in corps
-    assert "JNJ · distribution · après gros mouvement · haut 30/10/26 · bas 22/06/26 · après baisse −28 %" in corps
+    assert "JNJ · accumulation · après gros mouvement · haut 30/10/26 · bas 22/06/26 · après baisse −28 %" in corps
     assert "282" not in corps                                         # plus de prix dans la notification
     assert "https://exemple/rapport" in corps
     beaucoup = [dict(nouvelles[0], actif=f"X{i}") for i in range(70)]
@@ -148,17 +151,19 @@ def test_cadre_accepte_les_prix_en_texte_de_binance():
 
 
 def test_liste_des_modeles_en_cours_avec_nom_et_nouveaux():
-    vue_hier = ligne(alerte=MAINTENANT - pd.Timedelta(days=1))
-    nouveau = dict(ligne(actif="BSX", ut="4h", alerte=MAINTENANT - pd.Timedelta(days=2)), nom="Boston Scientific")
-    sans_retour = ligne(actif="AAPL", touches=2, arme=False)            # 2e touche sans retour au milieu
-    trop_petit = dict(ligne(actif="MSFT", alerte=MAINTENANT), taille=0.08)
-    deux_deux = dict(ligne(actif="NVDA", alerte=MAINTENANT), bas_touches=2)
-    modeles = sr.modeles_en_cours([vue_hier, nouveau, sans_retour, trop_petit, deux_deux])
+    vue_hier = ligne(alerte=MAINTENANT - pd.Timedelta(days=1), sens="bas")
+    nouveau = dict(ligne(actif="BSX", ut="4h", alerte=MAINTENANT - pd.Timedelta(days=2), sens="bas"),
+                   nom="Boston Scientific")
+    sans_retour = ligne(actif="AAPL", touches=2, arme=False, sens="bas")   # 2e touche sans retour au milieu
+    trop_petit = dict(ligne(actif="MSFT", alerte=MAINTENANT, sens="bas"), taille=0.08)
+    deux_deux = dict(ligne(actif="NVDA", alerte=MAINTENANT, sens="bas"), haut_touches=2)
+    distribution_action = ligne(actif="KO", alerte=MAINTENANT)            # action en distribution : écartée
+    modeles = sr.modeles_en_cours([vue_hier, nouveau, sans_retour, trop_petit, deux_deux, distribution_action])
     assert [m["actif"] for m in modeles] == ["JNJ", "BSX"]
     (titre_d, corps_d), (titre_4h, corps_4h) = sr.messages_modeles(modeles, MAINTENANT,
                                                                    veille={sr.cle_range(vue_hier)})
     assert titre_d == "D : 1 modèle (dont 0 🆕)" and titre_4h == "4h : 1 modèle (dont 1 🆕)"
-    assert "🆕 BSX (Boston Scientific) · distribution · haut 30/10/26 · bas 22/06/26 · après gros mouvement" in corps_4h
+    assert "🆕 BSX (Boston Scientific) · accumulation · haut 30/10/26 · bas 22/06/26 · après gros mouvement" in corps_4h
     assert corps_d.startswith("JNJ (") and "🆕 JNJ" not in corps_d
     assert "modèle complet à la 3e touche" in corps_d and "3e touche" not in corps_4h   # légende en tête
 
@@ -176,6 +181,18 @@ def test_liste_longue_decoupee_par_unite_de_temps_d_en_haut():
     assert "https://exemple/rapport" in msgs[0][1]
     # envoyés à l'envers : le 1er message du D arrive en dernier, donc en haut du téléphone
     assert sr.ordre_d_envoi(msgs)[-1] == msgs[0] and sr.ordre_d_envoi(msgs)[0][0].startswith("4h ")
+
+
+def test_actions_en_accumulation_seulement_cryptos_dans_les_deux_sens():
+    crypto_dist = dict(ligne(actif="ETH/USDT", alerte=MAINTENANT), classe="crypto")
+    crypto_acc = dict(ligne(actif="SOL/USDT", alerte=MAINTENANT, sens="bas"), classe="crypto")
+    action_dist = ligne(actif="KO", alerte=MAINTENANT)
+    action_acc = ligne(actif="PEP", alerte=MAINTENANT, sens="bas")
+    garde = sr.modeles_en_cours([crypto_dist, crypto_acc, action_dist, action_acc])
+    assert [m["actif"] for m in garde] == ["ETH/USDT", "SOL/USDT", "PEP"]
+    texte = sr.rapport([crypto_dist, action_dist, action_acc], sr.alertes([crypto_dist, action_dist, action_acc],
+                       MAINTENANT), MAINTENANT, 3, [])
+    assert "**ETH/USDT**" in texte and "**PEP**" in texte and "**KO**" not in texte
 
 
 def test_ligne_avec_le_range_du_zig_zag_et_la_2e_touche():
