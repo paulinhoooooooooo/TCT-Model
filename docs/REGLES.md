@@ -1,7 +1,7 @@
 # Règles du scanner : modèles d'accumulation et de distribution
 
 Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
-stables). Il cherche les ranges en **W, D et 4h**. Il t'envoie une notification sur le téléphone (ntfy)
+stables). Il cherche les ranges en **D et 4h** (le W est retiré depuis le 11/11/2026). Il t'envoie une notification sur le téléphone (ntfy)
 dès qu'un range a fait **2 touches du même côté, suivies d'un retour au milieu**. Sans retour au
 milieu, il n'envoie rien.
 
@@ -62,7 +62,7 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
     atteint pendant la déviation.
 - **Mort** : une clôture au-delà de -0,3 ou de 1,3 de **ce** range. Une même bougie peut tuer plusieurs
   ranges imbriqués.
-- **Ranges récents seulement** : jambes finies depuis moins de ≈ 3 ans en W, 2 ans en D, 1 an en 4h.
+- **Ranges récents seulement** : jambes finies depuis moins de ≈ 2 ans en D, 1 an en 4h.
 - **Gros mouvement** (au moins 3 fois un mouvement habituel) : signalé quand la jambe part de la fin d'un
   gros mouvement (« après gros mouvement ») ou le termine (« dernière jambe d'un gros mouvement »).
 
@@ -80,7 +80,7 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
 
 ### 5. La zone d'offre / de demande
 On cherche la zone de la 1re touche en partant de l'unité de temps du range, puis en descendant
-(W → D → 4h → 1h → 30 min → 15 min → 5 min). On ne descend que si on ne trouve pas.
+(D → 4h → 1h → 30 min → 15 min → 5 min). On ne descend que si on ne trouve pas.
 
 - **Distribution** : on prend la bougie verte de l'extrême, ou à défaut la bougie verte juste avant.
   Elle doit avoir une mèche haute d'au moins **40 %** de sa hauteur. La zone va du haut de la mèche
@@ -111,7 +111,7 @@ rapport indique où il a été trouvé.
 | Question | Réponse |
 |---|---|
 | Actifs | S&P 500 + top 20 crypto |
-| Unités de temps du range | W, D et 4h, chacune à part |
+| Unités de temps du range | D et 4h, chacune à part (W retiré le 11/11/2026) |
 | Petits ranges à l'intérieur | Des ranges dans des ranges : chaque jambe du Zig Zag est un range (10/11/2026) |
 | Quels ranges | Toutes les jambes ; le gros mouvement est seulement signalé |
 | Gros mouvement | Au moins 3 fois un mouvement habituel de l'actif |
@@ -129,7 +129,7 @@ rapport indique où il a été trouvé.
 - **Données comme ton TradingView** : actions ajustées des dividendes (ton graphique J&J l'est),
   séance de New York 9 h 30 - 16 h, barres 1h et 4h ancrées sur 9 h 30. Pour la crypto, les journées
   et les semaines commencent à 0 h UTC.
-- **Seules les bougies terminées comptent.** Une alerte en W peut donc attendre la clôture de la semaine.
+- **Seules les bougies terminées comptent.** Une alerte en D attend donc la clôture du jour.
 - **Alertes envoyées** : celles des 5 derniers jours, une seule fois chacune, et seulement si le range
   est encore vivant.
 - Les cours crypto viennent d'Alpaca (paires en dollars). Les mèches peuvent différer un peu de

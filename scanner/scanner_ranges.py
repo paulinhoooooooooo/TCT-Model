@@ -52,7 +52,7 @@ import alpaca as ap  # noqa: E402
 NY = "America/New_York"
 OUVERTURE = 9 * 60 + 30   # 9 h 30, heure de New York
 FERMETURE = 16 * 60
-UTS = ("W", "D", "4h")
+UTS = ("D", "4h")              # W retiré le 11/11/2026 (choix de l'utilisateur)
 MINUTES = {"4h": 240, "1h": 60, "30m": 30, "15m": 15, "5m": 5}
 DEBUT_JOUR_ACTIONS = "2016-01-01"
 DEBUT_JOUR_CRYPTO = "2021-01-01"
@@ -342,7 +342,7 @@ class Actif:
     telechargements: int = 0
 
     def serie(self, ut: str) -> pd.DataFrame:
-        """Série complète (bougies terminées) d'une unité de temps du range : W, D ou 4h."""
+        """Série complète (bougies terminées) d'une unité de temps : W, D ou 4h (le scanner n'utilise plus que D et 4h)."""
         if ut not in self._series:
             if ut == "W":
                 df = hebdomadaire(self.jour, not self.crypto)
@@ -674,8 +674,8 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
         "# Ranges — modèles d'accumulation et de distribution",
         "",
         f"_Mis à jour le {maintenant.tz_convert('Europe/Paris').strftime('%d/%m/%Y à %H h %M')} (Paris) — "
-        f"{n_actifs} actifs (S&P 500 + cryptos), ranges en W, D et 4h : premier range après un gros mouvement "
-        f"(au moins 3 fois un mouvement habituel), range de départ d'au moins 10 %. Actions Alpaca ajustées des "
+        f"{n_actifs} actifs (S&P 500 + cryptos), ranges en D et 4h : un range par jambe du Zig Zag, d'au moins 10 % ; "
+        f"gros mouvement (au moins 3 fois un mouvement habituel) signalé. Actions Alpaca ajustées des "
         f"dividendes, séance de New York ; cryptos Binance (paires USDT) ; seules les bougies terminées comptent._",
         "",
         f"> {AVERTISSEMENT}",
@@ -697,7 +697,7 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
             if actives else ["Aucun."])
     par_ut = {ut: sum(1 for ln in vivants if ln["ut"] == ut) for ut in UTS}
     out += ["", "## Synthèse", "",
-            f"- Ranges vivants : {par_ut['W']} en W, {par_ut['D']} en D, {par_ut['4h']} en 4h "
+            f"- Ranges vivants : {', '.join(f'{n} en {ut}' for ut, n in par_ut.items())} "
             f"(détail de tous les ranges dans `ranges.csv`).",
             f"- Alertes des {recent_jours} derniers jours : {len(a_signaler)} (dont {len(nouvelles)} nouvelle(s)).",
             f"- 2e touche en attente du retour au milieu : {len(attente)}."]
