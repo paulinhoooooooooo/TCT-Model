@@ -121,6 +121,7 @@ rapport indique où il a été trouvé.
 | Décalage | Décaler sur la mèche et recalculer tous les niveaux |
 | Mèche « importante » | Au moins 40 % de la hauteur de la bougie |
 | Notification de la nuit | Ranges valides d'au moins 10 % avec 2 touches d'un côté suivies d'un retour au milieu et 1 touche de l'autre ; nom entre parenthèses ; 🆕 pour ceux qui n'étaient pas dans la liste de la veille |
+| Présentation (11/11/2026) | Tous les modèles, un message par unité de temps, le D en haut du téléphone ; chaque ligne donne le range par ses deux points du Zig Zag (pas le haut ou le bas étendu) et la date de la 2e touche : « TSLA (Tesla) · distribution · range : haut 15/07/26 09h30 → bas 29/07/26 13h30 · 2e touche en haut le 02/11/26 09h30 » |
 
 ## Précisions ajoutées (à valider)
 

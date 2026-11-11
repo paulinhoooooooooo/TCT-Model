@@ -491,6 +491,23 @@ def _quand(df: pd.DataFrame, barre: int, ut: str, crypto: bool) -> str:
     return t.tz_convert("UTC" if crypto else NY).strftime("%d/%m/%y %Hh%M")
 
 
+def barre_de_la_touche(high, low, barres_touches: list, alerte: Optional[int], cote: str, n: int) -> Optional[int]:
+    """Bougie du point extrême de la n-ième touche d'un côté (plus haut pour le haut, plus bas pour le bas),
+    entre le début de la touche et le retour au milieu qui la suit (ou la touche suivante, ou la fin)."""
+    if len(barres_touches) < n:
+        return None
+    debut = barres_touches[n - 1]
+    if n == 2 and alerte is not None:
+        fin = alerte
+    elif len(barres_touches) > n:
+        fin = barres_touches[n] - 1
+    else:
+        fin = len(high) - 1
+    fin = max(fin, debut)
+    seg = high[debut:fin + 1] if cote == "haut" else low[debut:fin + 1]
+    return debut + int(np.argmax(seg) if cote == "haut" else np.argmin(seg))
+
+
 def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     """Une ligne du rapport pour un range."""
     niv = mr.niveaux(rng.haut, rng.bas)
@@ -510,6 +527,11 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         "derniere_bougie": _jour_iso(df["end"].iloc[-1]),
         "haut_date": _quand(df, rng.barre_haut, ut, actif.crypto),
         "bas_date": _quand(df, rng.barre_bas, ut, actif.crypto),
+        # les deux points du Zig Zag qui forment le range (avant toute extension), dans l'ordre du temps
+        "range_premier": rng.a.type,
+        "range_haut_prix": rng.cote_extreme("haut").prix, "range_bas_prix": rng.cote_extreme("bas").prix,
+        "range_haut_date": _quand(df, rng.cote_extreme("haut").barre, ut, actif.crypto),
+        "range_bas_date": _quand(df, rng.cote_extreme("bas").barre, ut, actif.crypto),
     }
     mv = rng.mouvement
     ligne.update({
@@ -524,6 +546,8 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         s: mr.Cote = rng.cotes[cote]
         seuil = s.seuil or mr.Seuil()
         ligne[f"{cote}_touches"] = s.touches
+        b2 = barre_de_la_touche(df["high"].values, df["low"].values, s.barres_touches, s.alerte, cote, 2)
+        ligne[f"{cote}_touche2_date"] = _quand(df, b2, ut, actif.crypto) if b2 is not None else ""
         ligne[f"{cote}_retour_milieu"] = s.arme
         ligne[f"{cote}_alerte_le"] = _jour_iso(df.at[s.alerte, "end"]) if s.alerte is not None else ""
         ligne[f"{cote}_alerte_ts"] = df.at[s.alerte, "end"] if s.alerte is not None else None
@@ -633,6 +657,32 @@ def _dates(ln: dict) -> str:
     return f"haut {ln.get('haut_date') or '?'} · bas {ln.get('bas_date') or '?'}"
 
 
+def _range_txt(ln: dict) -> str:
+    """« range : haut 15/07/26 09h30 → bas 29/07/26 13h30 » : les deux points du Zig Zag qui forment le
+    range, dans l'ordre du temps (pas le haut ou le bas étendu)."""
+    rh, rb = ln.get("range_haut_date"), ln.get("range_bas_date")
+    if not (isinstance(rh, str) and rh and isinstance(rb, str) and rb):
+        return _dates(ln)
+    points = [("haut", rh), ("bas", rb)]
+    if ln.get("range_premier") == "bas":
+        points.reverse()
+    return f"range : {points[0][0]} {points[0][1]} → {points[1][0]} {points[1][1]}"
+
+
+def _touche2_txt(ln: dict, cote: str) -> str:
+    """« · 2e touche en haut le 02/11/26 09h30 »."""
+    quand = ln.get(f"{cote}_touche2_date")
+    return f" · 2e touche en {cote} le {quand}" if isinstance(quand, str) and quand else ""
+
+
+def _etendu(ln: dict, cote: str) -> str:
+    """« (étendu) » quand le haut (ou le bas) a été décalé au-delà du point du Zig Zag."""
+    p0 = ln.get(f"range_{cote}_prix")
+    if p0 is None or (isinstance(p0, float) and math.isnan(p0)):
+        return _d(ln, cote)
+    return " (étendu)" if abs(ln[cote] - p0) > 1e-9 * abs(p0) else ""
+
+
 def modele_du_range(ln: dict) -> str:
     """Distribution si le haut a plus de touches que le bas, accumulation dans le cas inverse."""
     th, tb = ln["haut_touches"], ln["bas_touches"]
@@ -643,15 +693,17 @@ def ligne_tableau(ln: dict, cote: str) -> str:
     icone = "📉" if cote == "haut" else "📈"
     pos = ln["position"]
     pos_txt = f"{pos:.2f}".replace(".", ",") if not math.isnan(pos) else ""
-    return (f"| {icone} **{ln['actif']}** ({ln.get('nom') or nom(ln['actif'])}) | {ln['ut']} · {_type(ln)} | {mr.MODELE[cote]} | {ln[f'{cote}_touches']} | "
-            f"{_date(ln.get(f'{cote}_alerte_ts')) or '—'} | {_p(ln['haut'])}{_d(ln, 'haut')} | {_p(ln['milieu'])} | "
-            f"{_p(ln['bas'])}{_d(ln, 'bas')} | "
+    t2 = ln.get(f"{cote}_touche2_date")
+    touches = f"{ln[f'{cote}_touches']}" + (f" (2e le {t2})" if isinstance(t2, str) and t2 else "")
+    return (f"| {icone} **{ln['actif']}** ({ln.get('nom') or nom(ln['actif'])}) | {ln['ut']} · {_type(ln)} | {mr.MODELE[cote]} | {touches} | "
+            f"{_date(ln.get(f'{cote}_alerte_ts')) or '—'} | {_p(ln['haut'])}{_etendu(ln, 'haut')} | {_p(ln['milieu'])} | "
+            f"{_p(ln['bas'])}{_etendu(ln, 'bas')} | "
             f"{_p(ln['ext_haut'])} / {_p(ln['ext_bas'])} | {_zone_txt(ln, cote)} | {_p(ln['cours'])} ({pos_txt}) | "
-            f"{_mouvement_txt(ln) or '—'} | {ln['debut_impulsion']} → {ln['fin_impulsion']} |")
+            f"{_mouvement_txt(ln) or '—'} | {_range_txt(ln).removeprefix('range : ')} |")
 
 
 ENTETE = ("| Actif | UT | Modèle | Touches | Alerte | Haut (0) | Milieu (0,5) | Bas (1) | -0,3 / 1,3 | "
-          "Zone · liquidité | Cours (position) | Gros mouvement avant | Range (début → fin de la réaction) |\n"
+          "Zone · liquidité | Cours (position) | Gros mouvement avant | Range (points du Zig Zag) |\n"
           "|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 
 
@@ -799,53 +851,52 @@ def modeles_en_cours(lignes: list[dict], range_min: float = mr.RANGE_MIN) -> lis
 def messages_modeles(modeles: list[dict], maintenant: pd.Timestamp, veille: Optional[set] = None,
                      lien: Optional[str] = None, recent_jours: int = JOURS_ALERTE,
                      max_octets: int = 3700) -> list[tuple[str, str]]:
-    """Notifications de la nuit : un modèle par ligne, « BSX (Boston Scientific) · distribution · … »,
-    🆕 devant ceux qui n'étaient pas dans la liste de la veille, regroupés par unité de temps (nouveaux en
-    premier). Découpées en plusieurs messages si besoin (limite de ntfy)."""
-    limite = maintenant - pd.Timedelta(days=recent_jours)
+    """Notifications de la nuit, dans l'ordre de lecture : D d'abord, puis 4h. Un modèle par ligne,
+    « BSX (Boston Scientific) · distribution · … », 🆕 devant ceux qui n'étaient pas dans la liste de la
+    veille (en tête de chaque unité de temps). Chaque unité de temps a ses propres messages, découpés selon
+    la limite de ntfy (4 096 octets par message) ; la légende et le lien du rapport sont dans le premier."""
     veille = veille or set()
-
-    def etat(ln, cote):
-        t, arme, al = ln[f"{cote}_touches"], ln[f"{cote}_retour_milieu"], ln.get(f"{cote}_alerte_ts")
-        if al is not None and not (isinstance(al, float) and math.isnan(al)) and pd.Timestamp(al) >= limite:
-            return f"🔔{t}"
-        return f"⏳{t}" if t >= 2 and not arme else str(t)
 
     def ligne(ln):
         nouveau = "🆕 " if cle_range(ln) not in veille else ""
         cote = cote_modele(ln) or ("haut" if ln["haut_touches"] > ln["bas_touches"] else "bas")
-        modele = f"{mr.MODELE[cote]} (2 touches en {cote}, retour au milieu)"
         gros = f" · {_type(ln)}" if ln.get("type_range") else ""
         return (f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
-                f"{modele} · {_dates(ln)}{gros}")
+                f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)}{gros}")
 
-    blocs = []
-    for ut in UTS:
-        du_ut = sorted((ln for ln in modeles if ln["ut"] == ut),
-                       key=lambda ln: (cle_range(ln) in veille, ln["actif"]))
-        if du_ut:
-            blocs.append((f"**{ut}**", [ligne(ln) for ln in du_ut]))
     legende = ("🆕 pas dans la liste d'hier · ranges valides d'au moins 10 % : 2 touches d'un côté suivies "
                "d'un retour au milieu, 1 touche de l'autre · modèle complet à la 3e touche")
     if lien:
         legende += f"\nRapport complet : {lien}"
-    messages, courant = [], []
-    for titre_ut, lignes_ut in blocs:
-        for k, txt in enumerate(lignes_ut):
-            entete = [titre_ut] if k == 0 or not courant else []
-            essai = "\n".join(courant + entete + [txt])
-            if courant and len(essai.encode()) > max_octets:
-                messages.append("\n".join(courant))
-                courant = [f"{titre_ut} (suite)", txt]
-            else:
-                courant += entete + [txt]
-    courant.append("\n" + legende)
-    messages.append("\n".join(courant))
-    n_nouveaux = sum(cle_range(ln) not in veille for ln in modeles)
-    base = f"Modèles en cours : {len(modeles)} (dont {n_nouveaux} 🆕)"
-    if len(messages) == 1:
-        return [(base, messages[0])]
-    return [(f"{base} — {i}/{len(messages)}", m) for i, m in enumerate(messages, 1)]
+    messages = []
+    for ut in UTS:
+        du_ut = sorted((ln for ln in modeles if ln["ut"] == ut),
+                       key=lambda ln: (cle_range(ln) in veille, ln["actif"]))
+        if not du_ut:
+            continue
+        lignes_ut = [ligne(ln) for ln in du_ut]
+        reserve = 0 if messages else len(("\n\n" + legende).encode())   # légende dans le 1er message
+        corps, courant = [], []
+        for txt in lignes_ut:
+            limite = max_octets - (0 if corps else reserve)
+            if courant and len("\n".join(courant + [txt]).encode()) > limite:
+                corps.append("\n".join(courant))
+                courant = []
+            courant.append(txt)
+        corps.append("\n".join(courant))
+        if not messages:
+            corps[0] += "\n\n" + legende
+        n_nouveaux = sum(cle_range(ln) not in veille for ln in du_ut)
+        base = f"{ut} : {len(du_ut)} modèle{'s' if len(du_ut) > 1 else ''} (dont {n_nouveaux} 🆕)"
+        messages += [(base if len(corps) == 1 else f"{base} — {i}/{len(corps)}", c)
+                     for i, c in enumerate(corps, 1)]
+    return messages
+
+
+def ordre_d_envoi(messages: list) -> list:
+    """ntfy affiche le dernier message reçu en haut : on envoie à l'envers pour que le 1er message du D
+    se retrouve en haut du téléphone, et que la liste se lise de haut en bas (D, puis 4h)."""
+    return list(reversed(messages))
 
 
 def lire_etat(chemin: Optional[Path]) -> dict:
@@ -940,7 +991,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "\n\n".join(f"# {t}\n\n{m}" for t, m in messages) + "\n", encoding="utf-8")
     envoye = True
     if args.notifier:
-        for k, (titre, texte) in enumerate(messages):
+        for k, (titre, texte) in enumerate(ordre_d_envoi(messages)):
             if k:
                 time.sleep(5)                      # plusieurs messages : ne pas déclencher le quota de ntfy
             envoye = notifier.send(titre, texte, click=args.lien) and envoye

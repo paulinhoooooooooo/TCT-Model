@@ -155,18 +155,52 @@ def test_liste_des_modeles_en_cours_avec_nom_et_nouveaux():
     deux_deux = dict(ligne(actif="NVDA", alerte=MAINTENANT), bas_touches=2)
     modeles = sr.modeles_en_cours([vue_hier, nouveau, sans_retour, trop_petit, deux_deux])
     assert [m["actif"] for m in modeles] == ["JNJ", "BSX"]
-    (titre, corps), = sr.messages_modeles(modeles, MAINTENANT, veille={sr.cle_range(vue_hier)})
-    assert titre == "Modèles en cours : 2 (dont 1 🆕)"
-    assert ("🆕 BSX (Boston Scientific) · distribution (2 touches en haut, retour au milieu) · "
-            "haut 30/10/26 · bas 22/06/26 · après gros mouvement") in corps
-    assert "\nJNJ (" in corps and "🆕 JNJ" not in corps
+    (titre_d, corps_d), (titre_4h, corps_4h) = sr.messages_modeles(modeles, MAINTENANT,
+                                                                   veille={sr.cle_range(vue_hier)})
+    assert titre_d == "D : 1 modèle (dont 0 🆕)" and titre_4h == "4h : 1 modèle (dont 1 🆕)"
+    assert "🆕 BSX (Boston Scientific) · distribution · haut 30/10/26 · bas 22/06/26 · après gros mouvement" in corps_4h
+    assert corps_d.startswith("JNJ (") and "🆕 JNJ" not in corps_d
+    assert "modèle complet à la 3e touche" in corps_d and "3e touche" not in corps_4h   # légende en tête
 
 
-def test_liste_longue_decoupee_en_plusieurs_messages():
-    modeles = [dict(ligne(actif=f"X{i}", ut="D"), nom="Société") for i in range(120)]
-    msgs = sr.messages_modeles(modeles, MAINTENANT)
-    assert len(msgs) > 1 and all(len(m.encode()) < 3900 for _, m in msgs)
-    assert msgs[0][0].endswith(f"— 1/{len(msgs)}") and sum(m.count("X") for _, m in msgs) == 120
+def test_liste_longue_decoupee_par_unite_de_temps_d_en_haut():
+    modeles = ([dict(ligne(actif=f"X{i}", ut="D"), nom="Société") for i in range(120)]
+               + [dict(ligne(actif=f"Y{i}", ut="4h"), nom="Société") for i in range(60)])
+    msgs = sr.messages_modeles(modeles, MAINTENANT, lien="https://exemple/rapport")
+    assert len(msgs) > 2 and all(len(m.encode()) < 3900 for _, m in msgs)
+    d = [m for t, m in msgs if t.startswith("D ")]
+    h4 = [m for t, m in msgs if t.startswith("4h ")]
+    assert len(d) + len(h4) == len(msgs) and msgs[0][0].startswith("D : 120 modèles") and msgs[0][0].endswith(f"— 1/{len(d)}")
+    assert sum(m.count("X") for m in d) == 120 and sum(m.count("Y") for m in h4) == 60
+    assert not any("Y" in m for m in d) and not any("X" in m for m in h4)      # jamais mélangés
+    assert "https://exemple/rapport" in msgs[0][1]
+    # envoyés à l'envers : le 1er message du D arrive en dernier, donc en haut du téléphone
+    assert sr.ordre_d_envoi(msgs)[-1] == msgs[0] and sr.ordre_d_envoi(msgs)[0][0].startswith("4h ")
+
+
+def test_ligne_avec_le_range_du_zig_zag_et_la_2e_touche():
+    # TSLA en 4h : range formé par la jambe 15/07 → 29/07, haut étendu le 02/11 à la 2e touche
+    ln = dict(ligne(actif="TSLA", ut="4h", alerte=MAINTENANT), nom="Tesla", type_range="",
+              range_premier="haut", range_haut_prix=406.59, range_bas_prix=297.38,
+              range_haut_date="15/07/26 09h30", range_bas_date="29/07/26 13h30",
+              haut_date="02/11/26 09h30", bas_date="29/07/26 13h30",
+              haut_touche2_date="02/11/26 09h30", haut=414.23, bas=297.38)
+    (titre, corps), = sr.messages_modeles([ln], MAINTENANT)
+    assert ("🆕 TSLA (Tesla) · distribution · range : haut 15/07/26 09h30 → bas 29/07/26 13h30 · "
+            "2e touche en haut le 02/11/26 09h30") in corps.split("\n")
+    tableau = sr.ligne_tableau(ln, "haut")
+    assert "| 414,23 (étendu) |" in tableau and "| 297,38 |" in tableau
+    assert "| haut 15/07/26 09h30 → bas 29/07/26 13h30 |" in tableau and "| 2 (2e le 02/11/26 09h30) |" in tableau
+    montee = dict(ln, range_premier="bas")                               # jambe montante : le bas d'abord
+    assert "range : bas 29/07/26 13h30 → haut 15/07/26 09h30" in sr.messages_modeles([montee], MAINTENANT)[0][1]
+
+
+def test_barre_du_point_extreme_de_la_2e_touche():
+    high = np.array([10, 12, 11, 13, 14, 12, 9, 8.0])
+    low = high - 1
+    assert sr.barre_de_la_touche(high, low, [1, 3], 6, "haut", 2) == 4      # plus haut avant le retour au milieu
+    assert sr.barre_de_la_touche(high, low, [1], None, "haut", 2) is None   # pas de 2e touche
+    assert sr.barre_de_la_touche(high, low, [0, 5], None, "bas", 2) == 7    # pas encore de retour : jusqu'à la fin
 
 
 def test_nom_des_actifs():
