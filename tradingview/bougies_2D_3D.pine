@@ -1,0 +1,61 @@
+//@version=6
+// Bougies 2D / 3D sur la version gratuite de TradingView
+// - À mettre sur un graphique en vue D (1 jour). Regroupe les bougies journalières par 2, 3… jours et
+//   dessine ces grandes bougies par-dessus. Masque les bougies normales : Paramètres du graphique >
+//   Symbole > décocher Corps, Bordures et Mèches.
+// - Regroupement : jours de cotation pour les actions (lundi + mardi, mercredi + jeudi, vendredi + lundi…),
+//   jours calendaires pour les cryptos. Il peut différer d'un jour de celui d'autres plateformes.
+indicator("Bougies 2D / 3D", shorttitle = "nD", overlay = true, max_boxes_count = 500, max_lines_count = 500)
+
+nJours    = input.int(2, "Jours par bougie (2 = 2D, 3 = 3D…)", minval = 2, maxval = 10)
+comptage  = input.string("Automatique", "Compter les jours", options = ["Automatique", "Jours de cotation (actions)", "Jours calendaires (cryptos)"])
+regleCoul = input.string("Clôture précédente", "Couleur de la bougie selon", options = ["Clôture précédente", "Ouverture"])
+coulVerte = input.color(#089981, "Bougie verte")
+coulRouge = input.color(#F23645, "Bougie rouge")
+
+if not timeframe.isdaily or timeframe.multiplier != 1
+    runtime.error("Mets le graphique en vue D (1 jour) : l'indicateur regroupe les bougies journalières.")
+
+// ── Groupe de chaque bougie journalière ───────────────────
+crypto  = comptage == "Jours calendaires (cryptos)" or (comptage == "Automatique" and syminfo.type == "crypto")
+jour    = math.floor(time_tradingday / 86400000)       // jours depuis le 01/01/1970
+j       = jour - 4                                     // le 05/01/1970 est un lundi
+sem     = math.floor(j / 7)
+ouvre   = sem * 5 + math.min(j - sem * 7, 5)           // jours de cotation (lundi à vendredi)
+groupe  = crypto ? math.floor(jour / nJours) : math.floor(ouvre / nJours)
+nouveau = bar_index == 0 or groupe != groupe[1]
+
+// ── Grande bougie en cours ─────────────────────────────────
+var float aO     = na
+var float aH     = na
+var float aL     = na
+var float aC     = na
+var int   aDebut = na
+var float cPrec  = na      // clôture de la grande bougie précédente
+var box   corps  = na
+var line  meche  = na
+
+if nouveau
+    cPrec  := aC
+    aO     := open
+    aH     := high
+    aL     := low
+    aC     := close
+    aDebut := bar_index
+    corps  := box.new(bar_index, math.max(open, close), bar_index, math.min(open, close), border_color = coulVerte, bgcolor = coulVerte)
+    meche  := line.new(bar_index, high, bar_index, low, color = coulVerte, width = 1)
+else
+    aH := math.max(aH, high)
+    aL := math.min(aL, low)
+    aC := close
+
+bool verte = regleCoul == "Ouverture" ? aC >= aO : (not na(cPrec) and math.round((aC - cPrec) / cPrec * 100, 2) >= 0)
+color cc = verte ? coulVerte : coulRouge
+box.set_lefttop(corps, aDebut, math.max(aO, aC))
+box.set_rightbottom(corps, bar_index, math.min(aO, aC))
+box.set_bgcolor(corps, cc)
+box.set_border_color(corps, cc)
+int xm = math.floor((aDebut + bar_index) / 2)
+line.set_xy1(meche, xm, aH)
+line.set_xy2(meche, xm, aL)
+line.set_color(meche, cc)

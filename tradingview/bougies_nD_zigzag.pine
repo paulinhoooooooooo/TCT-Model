@@ -1,0 +1,250 @@
+//@version=6
+// Bougies 2D / 3D + Zig Zag « 2 bougies »
+// - À mettre sur un graphique en vue D (1 jour). Regroupe les bougies journalières par 2, 3… jours et
+//   dessine ces grandes bougies par-dessus (masque les bougies normales dans les paramètres du graphique).
+// - Trace ton Zig Zag « 2 bougies » sur ces grandes bougies, avec les mêmes règles que ton indicateur :
+//   couleur = rendement arrondi à 2 décimales (0,00 % ou plus = verte), N bougies consécutives pour valider,
+//   pivot au plus haut / plus bas de la phase, bougies intérieures ou englobées de même couleur ignorées.
+// - Seules les grandes bougies terminées comptent pour le Zig Zag.
+// - Regroupement : jours de cotation pour les actions (lundi + mardi, mercredi + jeudi, vendredi + lundi…),
+//   jours calendaires pour les cryptos. Il peut différer d'un jour de celui d'autres plateformes.
+// - Un seul indicateur pour les deux, pour garder de la place sur la version gratuite de TradingView.
+indicator("Bougies 2D/3D + Zig Zag 2 bougies", shorttitle = "nD + ZZ", overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+// ── Paramètres ─────────────────────────────────────────────
+nJours        = input.int(2, "Jours par bougie (2 = 2D, 3 = 3D…)", minval = 2, maxval = 10)
+comptage      = input.string("Automatique", "Compter les jours", options = ["Automatique", "Jours de cotation (actions)", "Jours calendaires (cryptos)"])
+voirBougies   = input.bool(true, "Afficher les grandes bougies")
+coulVerte     = input.color(#089981, "Bougie verte")
+coulRouge     = input.color(#F23645, "Bougie rouge")
+voirZZ        = input.bool(true, "Afficher le Zig Zag")
+nbBougies     = input.int(2, "Zig Zag : bougies consécutives pour valider", minval = 1)
+sourcePivot   = input.string("Mèches", "Zig Zag : placer les pivots sur", options = ["Mèches", "Corps"])
+ignorerInter  = input.bool(true, "Zig Zag : bougies intérieures / englobées de même couleur ne comptent pas")
+couleurZZ     = input.color(color.blue, "Zig Zag : couleur")
+epaisseur     = input.int(2, "Zig Zag : épaisseur", minval = 1, maxval = 5)
+afficherPrix  = input.bool(true, "Zig Zag : prix des pivots")
+afficherCours = input.bool(true, "Zig Zag : segment en cours (non validé)")
+
+if not timeframe.isdaily or timeframe.multiplier != 1
+    runtime.error("Mets le graphique en vue D (1 jour) : l'indicateur regroupe les bougies journalières.")
+
+// ── Groupe de chaque bougie journalière ───────────────────
+crypto  = comptage == "Jours calendaires (cryptos)" or (comptage == "Automatique" and syminfo.type == "crypto")
+jour    = math.floor(time_tradingday / 86400000)       // jours depuis le 01/01/1970
+j       = jour - 4                                     // le 05/01/1970 est un lundi
+sem     = math.floor(j / 7)
+ouvre   = sem * 5 + math.min(j - sem * 7, 5)           // jours de cotation (lundi à vendredi)
+groupe  = crypto ? math.floor(jour / nJours) : math.floor(ouvre / nJours)
+nouveau = bar_index == 0 or groupe != groupe[1]
+
+// ── Grande bougie en cours ─────────────────────────────────
+var float aO     = na
+var float aH     = na
+var float aL     = na
+var float aC     = na
+var int   aDebut = na
+var int   aBarH  = na      // bougie journalière du plus haut
+var int   aBarL  = na      // bougie journalière du plus bas
+var box   corps  = na
+var line  meche  = na
+
+// ── Grandes bougies terminées (pour le Zig Zag) ───────────
+var array<float> bC     = array.new<float>()
+var array<float> bHP    = array.new<float>()   // haut utilisé pour les pivots (mèche ou corps)
+var array<float> bLP    = array.new<float>()   // bas utilisé pour les pivots
+var array<int>   bBarH  = array.new<int>()
+var array<int>   bBarL  = array.new<int>()
+var array<bool>  bInter = array.new<bool>()
+
+// ── État du Zig Zag ────────────────────────────────────────
+var float mereHaut    = na
+var float mereBas     = na
+var int   mereCouleur = 0
+var int   cntBull     = 0
+var int   cntBear     = 0
+var int   debutBull   = na
+var int   debutBear   = na
+var int   dir         = 0      // 1 = phase haussière, -1 = phase baissière
+var float extPrix     = na     // extrême de la phase en cours
+var int   extK        = na
+var float pivPrix     = na     // dernier pivot validé
+var int   pivK        = na
+var bool  pivHaut     = false
+var line  ligneCours  = na
+bool nouveauSommet = false
+bool nouveauCreux  = false
+
+if nouveau and not na(aO)
+    // Une grande bougie vient de se terminer : on la passe au Zig Zag
+    int   k     = array.size(bC)
+    float cPrec = k > 0 ? array.last(bC) : na
+    float rend  = na(cPrec) ? na : (aC - cPrec) / cPrec * 100
+    int   coul  = not na(rend) and math.round(rend, 2) >= 0 ? 1 : -1
+    bool meme     = coul == mereCouleur
+    bool dans     = not na(mereHaut) and aH <= mereHaut and aL >= mereBas
+    bool englobeM = not na(mereHaut) and aH >= mereHaut and aL <= mereBas
+    bool inter    = ignorerInter and meme and dans
+    bool englobe  = ignorerInter and meme and englobeM and not inter
+    if not inter
+        mereHaut    := aH
+        mereBas     := aL
+        mereCouleur := coul
+    float hP = sourcePivot == "Mèches" ? aH : math.max(aO, aC)
+    float lP = sourcePivot == "Mèches" ? aL : math.min(aO, aC)
+    array.push(bC, aC)
+    array.push(bHP, hP)
+    array.push(bLP, lP)
+    array.push(bBarH, aBarH)
+    array.push(bBarL, aBarL)
+    array.push(bInter, inter)
+    bool bull = coul == 1 and not inter
+    bool bear = coul == -1 and not inter
+    if not inter
+        if bull
+            if not englobe            // une bougie englobante remplace la précédente : pas de +1
+                cntBull += 1
+                if cntBull == 1
+                    debutBull := k
+            cntBear := 0
+        else if bear
+            if not englobe
+                cntBear += 1
+                if cntBear == 1
+                    debutBear := k
+            cntBull := 0
+    if dir == 0
+        if cntBull >= nbBougies or cntBear >= nbBougies
+            int   d0  = math.max(0, k - nbBougies + 1)
+            float hi  = na
+            int   hiK = na
+            float lo  = na
+            int   loK = na
+            for i = k to d0
+                if na(hi) or array.get(bHP, i) > hi
+                    hi  := array.get(bHP, i)
+                    hiK := i
+                if na(lo) or array.get(bLP, i) < lo
+                    lo  := array.get(bLP, i)
+                    loK := i
+            if cntBull >= nbBougies
+                dir     := 1
+                pivPrix := lo
+                pivK    := loK
+                pivHaut := false
+                extPrix := hi
+                extK    := hiK
+            else
+                dir     := -1
+                pivPrix := hi
+                pivK    := hiK
+                pivHaut := true
+                extPrix := lo
+                extK    := loK
+    else if dir == 1
+        if not inter and (na(extPrix) or hP >= extPrix)
+            extPrix := hP
+            extK    := k
+        if cntBear >= nbBougies
+            // Sommet validé
+            if na(extPrix)
+                extPrix := hP
+                extK    := k
+            if voirZZ
+                int x1 = pivHaut ? array.get(bBarH, pivK) : array.get(bBarL, pivK)
+                int x2 = array.get(bBarH, extK)
+                line.new(x1, pivPrix, x2, extPrix, color = couleurZZ, width = epaisseur)
+                if afficherPrix
+                    label.new(x2, extPrix, str.tostring(extPrix, format.mintick), style = label.style_label_down, color = color.new(couleurZZ, 100), textcolor = couleurZZ, size = size.small)
+            pivPrix := extPrix
+            pivK    := extK
+            pivHaut := true
+            dir     := -1
+            nouveauSommet := true
+            // Plus bas cherché à partir des rouges qui ont validé le sommet (jamais sur la bougie du sommet)
+            int   deb = math.max(na(debutBear) ? k : debutBear, pivK + 1)
+            float lo  = na
+            int   loK = na
+            if k >= deb
+                for i = k to deb
+                    if not array.get(bInter, i) and (na(lo) or array.get(bLP, i) < lo)
+                        lo  := array.get(bLP, i)
+                        loK := i
+            extPrix := lo
+            extK    := loK
+    else
+        if not inter and (na(extPrix) or lP <= extPrix)
+            extPrix := lP
+            extK    := k
+        if cntBull >= nbBougies
+            // Creux validé
+            if na(extPrix)
+                extPrix := lP
+                extK    := k
+            if voirZZ
+                int x1 = pivHaut ? array.get(bBarH, pivK) : array.get(bBarL, pivK)
+                int x2 = array.get(bBarL, extK)
+                line.new(x1, pivPrix, x2, extPrix, color = couleurZZ, width = epaisseur)
+                if afficherPrix
+                    label.new(x2, extPrix, str.tostring(extPrix, format.mintick), style = label.style_label_up, color = color.new(couleurZZ, 100), textcolor = couleurZZ, size = size.small)
+            pivPrix := extPrix
+            pivK    := extK
+            pivHaut := false
+            dir     := 1
+            nouveauCreux := true
+            // Plus haut cherché à partir des vertes qui ont validé le creux (jamais sur la bougie du creux)
+            int   deb = math.max(na(debutBull) ? k : debutBull, pivK + 1)
+            float hi  = na
+            int   hiK = na
+            if k >= deb
+                for i = k to deb
+                    if not array.get(bInter, i) and (na(hi) or array.get(bHP, i) > hi)
+                        hi  := array.get(bHP, i)
+                        hiK := i
+            extPrix := hi
+            extK    := hiK
+
+// ── Nouvelle grande bougie, ou mise à jour de celle en cours ──
+if nouveau
+    aO     := open
+    aH     := high
+    aL     := low
+    aC     := close
+    aDebut := bar_index
+    aBarH  := bar_index
+    aBarL  := bar_index
+    if voirBougies
+        corps := box.new(bar_index, math.max(open, close), bar_index, math.min(open, close), border_color = coulVerte, bgcolor = coulVerte)
+        meche := line.new(bar_index, high, bar_index, low, color = coulVerte, width = 1)
+else
+    if high > aH
+        aH    := high
+        aBarH := bar_index
+    if low < aL
+        aL    := low
+        aBarL := bar_index
+    aC := close
+
+if voirBougies and not na(corps)
+    float cRef  = array.size(bC) > 0 ? array.last(bC) : na
+    bool  verte = not na(cRef) and math.round((aC - cRef) / cRef * 100, 2) >= 0
+    color cc    = verte ? coulVerte : coulRouge
+    box.set_lefttop(corps, aDebut, math.max(aO, aC))
+    box.set_rightbottom(corps, bar_index, math.min(aO, aC))
+    box.set_bgcolor(corps, cc)
+    box.set_border_color(corps, cc)
+    int xm = math.floor((aDebut + bar_index) / 2)
+    line.set_xy1(meche, xm, aH)
+    line.set_xy2(meche, xm, aL)
+    line.set_color(meche, cc)
+
+// ── Segment en cours (pointillé) ──────────────────────────
+if voirZZ and afficherCours and barstate.islast and dir != 0 and not na(extK) and not na(pivK)
+    line.delete(ligneCours)
+    int xa = pivHaut ? array.get(bBarH, pivK) : array.get(bBarL, pivK)
+    int xb = dir == 1 ? array.get(bBarH, extK) : array.get(bBarL, extK)
+    ligneCours := line.new(xa, pivPrix, xb, extPrix, color = color.new(couleurZZ, 40), width = 1, style = line.style_dashed)
+
+// ── Alertes ────────────────────────────────────────────────
+alertcondition(nouveauSommet, "Sommet validé (grandes bougies)", "Zig Zag 2 bougies sur bougies regroupées : nouveau sommet validé")
+alertcondition(nouveauCreux, "Creux validé (grandes bougies)", "Zig Zag 2 bougies sur bougies regroupées : nouveau creux validé")

@@ -11,6 +11,7 @@ Règles complètes : [`docs/REGLES.md`](docs/REGLES.md).
 | Fichier | Rôle |
 |---|---|
 | [`scanner/zigzag.py`](scanner/zigzag.py) | Zig Zag « 2 bougies » recodé à l'identique de l'indicateur Pine ([`tradingview/zigzag_2_bougies.pine`](tradingview/zigzag_2_bougies.pine)) |
+| [`tradingview/bougies_2D_3D.pine`](tradingview/bougies_2D_3D.pine) · [`tradingview/bougies_nD_zigzag.pine`](tradingview/bougies_nD_zigzag.pine) | Bougies 2D / 3D sur la version gratuite de TradingView (graphique en D), seules ou avec le Zig Zag « 2 bougies » calculé dessus |
 | [`scanner/modeles_range.py`](scanner/modeles_range.py) | Ranges (validation au 0,5, décalages, mort au-delà de -0,3 / 1,3), zones d'offre / de demande et liquidité cherchées du D au 5 min, touches, alertes |
 | [`scanner/scanner_ranges.py`](scanner/scanner_ranges.py) | Univers, cours Alpaca, rapport, notification |
 | [`scanner/alpaca.py`](scanner/alpaca.py) · [`scanner/notifier.py`](scanner/notifier.py) | Accès aux cours Alpaca ; notifications ntfy |
