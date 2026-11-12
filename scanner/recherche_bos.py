@@ -33,11 +33,12 @@ RANGE_MIN = 0.10       # range d'au moins 10 % entre le plus bas et le sommet ap
 RETOUR = 0.75          # « revenu au niveau du plus bas » : dans le quart du bas du range
 EXTENSION = 0.3        # mort du range : clôture au-delà de -0,3 ou de 1,3
 RECUL_JOURS = 1100     # plus bas cherchés sur environ 3 ans de bougies
+JAMBE_PROPRE = 0.0     # option : chaque jambe du Zig Zag dans le range doit faire au moins cette part de sa hauteur
 OUT = Path("outputs/recherche_bos")
 
 
 def chercher(df: pd.DataFrame, baisse_min: float = BAISSE_MIN, range_min: float = RANGE_MIN,
-             recul: int = RECUL_JOURS) -> Optional[dict]:
+             recul: int = RECUL_JOURS, propre: bool = True) -> Optional[dict]:
     """Motif le plus récent d'une série journalière (bougies terminées), ou None."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     piv = [p for p in zz.zigzag(h, l, c, o) if p.confirme]
@@ -62,9 +63,15 @@ def chercher(df: pd.DataFrame, baisse_min: float = BAISSE_MIN, range_min: float 
         b = bas.barre + 1 + int(cassure[0])
         # sommet après le BOS : le sommet du Zig Zag qui suit le BOS ; ensuite, règles du range :
         # une déviation au-dessus qui reclôture dedans étend le sommet, une clôture au-delà de -0,3 / 1,3 le tue
-        sommet = next((p for p in piv[i + 1:] if p.type == "haut" and p.barre >= b), None)
+        if propre:
+            # une seule jambe nette du plus bas au sommet : le point suivant du Zig Zag est le sommet, et le BOS
+            # se fait pendant cette jambe
+            sommet = piv[i + 1] if i + 1 < len(piv) and piv[i + 1].barre >= b else None
+        else:
+            sommet = next((p for p in piv[i + 1:] if p.type == "haut" and p.barre >= b), None)
         if sommet is None:
             continue
+        sommet0 = sommet
         if l[bas.barre + 1:sommet.barre + 1].min() < bas.prix:      # le plus bas doit le rester
             continue
         haut_s, barre_s, dev, mort = sommet.prix, sommet.barre, None, None
@@ -82,6 +89,12 @@ def chercher(df: pd.DataFrame, baisse_min: float = BAISSE_MIN, range_min: float 
         hauteur = sommet.prix - bas.prix
         if hauteur / bas.prix < range_min:
             continue
+        fin_vie = mort if mort is not None else n
+        pts = [p for p in piv if sommet0.barre <= p.barre < fin_vie]
+        jambes = [abs(pts[k + 1].prix - pts[k].prix) / hauteur for k in range(len(pts) - 1)]
+        if propre and any(x < JAMBE_PROPRE for x in jambes):
+            continue
+        plus_petite_jambe = min(jambes) if jambes else 1.0
         suite = l[sommet.barre + 1:mort if mort is not None else n]
         retour = (sommet.prix - suite.min()) / hauteur if len(suite) else 0.0     # 0 = sommet, 1 = plus bas
         jour = lambda x: df["start"].iloc[x].strftime("%d/%m/%y")             # noqa: E731
@@ -92,6 +105,7 @@ def chercher(df: pd.DataFrame, baisse_min: float = BAISSE_MIN, range_min: float 
             "sommet": sommet.prix, "sommet_le": jour(sommet.barre), "taille": hauteur / bas.prix,
             "retour": retour, "position": (sommet.prix - c[-1]) / hauteur, "cours": c[-1],
             "vivant": mort is None, "mort_le": jour(mort) if mort is not None else "",
+            "plus_petite_jambe": plus_petite_jambe,
             "i_plus_haut": haut0.barre, "i_plus_bas": bas.barre, "i_bos": b, "i_sommet": sommet.barre,
             "i_dernier_sommet": h1.barre,
         }
