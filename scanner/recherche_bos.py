@@ -130,6 +130,93 @@ def deux_touches(actif: sr.Actif, df: pd.DataFrame, m: dict) -> Optional[dict]:
     return None
 
 
+def candidats(piv: list, c: np.ndarray, n: int, baisse_min: float, recul: int, bos: bool) -> dict:
+    """Plus bas d'une forte baisse en structure baissière, et jambe nette qui en part (le point suivant du
+    Zig Zag). Avec bos=True, une clôture doit passer au-dessus du dernier sommet avant le plus bas pendant
+    cette jambe. Renvoie {barre du plus bas : (plus haut de la baisse, plus bas, sommet, baisse)}."""
+    out = {}
+    for i, bas in enumerate(piv):
+        if bas.type != "bas" or i < 3 or i + 1 >= len(piv) or bas.barre < n - recul:
+            continue
+        h1, b1, h2 = piv[i - 1], piv[i - 2], piv[i - 3]
+        if not (bas.prix < b1.prix and h1.prix < h2.prix):
+            continue
+        k = i - 1
+        while k - 2 >= 0 and piv[k - 2].prix > piv[k].prix and piv[k - 1].prix > piv[k + 1].prix:
+            k -= 2
+        baisse = 1 - bas.prix / piv[k].prix
+        if baisse < baisse_min:
+            continue
+        sommet = piv[i + 1]
+        if bos and not (c[bas.barre + 1:sommet.barre + 1] > h1.prix).any():
+            continue
+        out[bas.barre] = (piv[k], bas, sommet, baisse)
+    return out
+
+
+def touches_recentes(actif: sr.Actif, bos: bool = True, jours: int = 90, baisse_min: float = BAISSE_MIN,
+                     recul: int = RECUL_JOURS) -> Optional[dict]:
+    """Range « plus bas → sommet » (une seule jambe) d'après une forte baisse, compté par le scanner : un côté a
+    fait 2 touches suivies d'un retour au 0,5 dans les `jours` derniers jours, même si une 3e touche a suivi."""
+    df = actif.serie("D")
+    o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    piv = zz.zigzag(h, l, c, o)
+    cibles = candidats(piv, c, len(c), baisse_min, recul, bos)
+    if not cibles:
+        return None
+    etat = {"cible": False}
+
+    def est_cible(rng) -> bool:
+        return rng.a.barre in cibles and rng.b.barre == cibles[rng.a.barre][2].barre
+
+    def seuils(rng):
+        etat["cible"] = est_cible(rng)
+        return sr.mr.seuils_du_range(rng, df, "D", actif.barres) if etat["cible"] else None
+
+    def recalcul(cote, barre_extreme, barre_milieu, haut, bas):
+        return (sr.mr.seuil_cote(df, "D", actif.barres, cote, barre_extreme, barre_milieu, haut, bas)
+                if etat["cible"] else None)
+
+    limite = actif.maintenant - pd.Timedelta(days=jours)
+    jour = lambda x: df["start"].iloc[x].strftime("%d/%m/%y")             # noqa: E731
+    trouve = None
+    for rng in sr.mr.ranges_par_jambe(df, pivots=piv, seuils=seuils, recalcul=recalcul, recul=recul):
+        if not est_cible(rng):
+            continue
+        haut0, bas, sommet, baisse = cibles[rng.a.barre]
+        for cote in ("bas", "haut"):
+            s = rng.cotes[cote]
+            if s.touches < 2 or s.alerte is None or df["end"].iloc[s.alerte] < limite:
+                continue
+            if not actif.crypto and cote != "bas":
+                continue
+            b2 = sr.barre_de_la_touche(h, l, s.barres_touches, s.alerte, cote, 2)
+            if rng.mort is None:
+                etat_txt = f"en cours ({s.touches} touches)"
+            elif str(rng.sens_mort).startswith("3 touches"):
+                etat_txt = f"modèle complet : 3e touche en {rng.sens_mort.split()[-1]} le {jour(rng.mort)}"
+            else:
+                etat_txt = f"range cassé par le {rng.sens_mort} le {jour(rng.mort)}"
+            if trouve is not None and trouve["baisse"] >= baisse:
+                continue                                           # on garde la plus forte baisse
+            trouve = {"actif": actif.symbole, "nom": sr.nom(actif.symbole), "modele": sr.mr.MODELE[cote],
+                      "baisse": baisse, "plus_bas_le": jour(bas.barre), "sommet_le": jour(sommet.barre),
+                      "touche2_le": jour(b2), "retour_milieu_le": jour(s.alerte), "etat": etat_txt,
+                      "cours": c[-1], "position": (rng.haut - c[-1]) / (rng.haut - rng.bas)}
+    return trouve
+
+
+def rapport_recents(lignes: list[dict], titre: str) -> str:
+    out = [f"## {titre} ({len(lignes)})", ""]
+    if not lignes:
+        return "\n".join(out + ["Aucun.", ""])
+    out += ["| Actif | Modèle | Baisse | Range (plus bas → sommet) | 2e touche | Retour au 0,5 | Aujourd'hui |", "|---|---|---|---|---|---|---|"]
+    for m in sorted(lignes, key=lambda m: (not m["etat"].startswith("en cours"), m["actif"])):
+        out.append(f"| **{m['actif']}** ({m['nom']}) | {m['modele']} | −{m['baisse']:.0%} | {m['plus_bas_le']} → {m['sommet_le']} | "
+                   f"{m['touche2_le']} | {m['retour_milieu_le']} | {m['etat']} |")
+    return "\n".join(out + [""])
+
+
 def statut(m: dict) -> str:
     if m["retour"] >= RETOUR:
         return "revenu au plus bas"
@@ -210,6 +297,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap_.add_argument("--sans-actions", action="store_true")
     ap_.add_argument("--baisse-min", type=float, default=BAISSE_MIN)
     ap_.add_argument("--sortie", type=Path, default=OUT)
+    ap_.add_argument("--recents", type=int, metavar="JOURS",
+                     help="2 touches + retour au 0,5 dans les JOURS derniers jours, avec et sans BOS")
     ap_.add_argument("--deux-touches", action="store_true",
                      help="garder seulement les ranges avec 2 touches d'un côté suivies d'un retour au 0,5")
     args = ap_.parse_args(argv)
@@ -222,6 +311,36 @@ def main(argv: Optional[list[str]] = None) -> int:
         actions = [] if args.sans_actions else sr.univers_actions()
         cryptos = sr.univers_crypto(n=args.cryptos)
     print(f"Univers : {len(actions)} actions, {len(cryptos)} cryptos", flush=True)
+    if args.recents:
+        avec, sans = [], []
+
+        def un_actif(actif):
+            res = []
+            for bos in (True, False):
+                try:
+                    res.append(touches_recentes(actif, bos=bos, jours=args.recents, baisse_min=args.baisse_min))
+                except Exception as err:  # noqa: BLE001
+                    print(f"{actif.symbole} : échec ({err})", file=sys.stderr)
+                    res.append(None)
+            return res
+
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(6) as ex:
+            for k, (m_avec, m_sans) in enumerate(ex.map(un_actif, sr.charger_actifs(actions, cryptos, maintenant)), 1):
+                for m, liste, nom_ in ((m_avec, avec, "avec"), (m_sans, sans, "sans")):
+                    if m:
+                        liste.append(m)
+                        print(f"{m['actif']} ({nom_} BOS) : {m['modele']}, {m['etat']}", flush=True)
+                if k % 10 == 0:
+                    print(f"Analyse : {k}", flush=True)
+        args.sortie.mkdir(parents=True, exist_ok=True)
+        texte = (f"# 2 touches d'un côté + retour au 0,5 dans les {args.recents} derniers jours (vue D)\n\n"
+                 f"_Baisse d'au moins {args.baisse_min:.0%} en structure baissière, range formé par une seule jambe du plus "
+                 f"bas au sommet suivant ; touches comptées par le scanner._\n\n"
+                 + rapport_recents(avec, "Avec BOS") + "\n" + rapport_recents(sans, "Sans BOS"))
+        (args.sortie / "recherche_recents.md").write_text(texte, encoding="utf-8")
+        print(f"avec BOS : {len(avec)} ; sans BOS : {len(sans)} ; rapport : {args.sortie / 'recherche_recents.md'}")
+        return 0
     if args.deux_touches:
         gardes = []
         for actif in sr.charger_actifs(actions, cryptos, maintenant):
