@@ -105,11 +105,29 @@ def chercher(df: pd.DataFrame, baisse_min: float = BAISSE_MIN, range_min: float 
             "sommet": sommet.prix, "sommet_le": jour(sommet.barre), "taille": hauteur / bas.prix,
             "retour": retour, "position": (sommet.prix - c[-1]) / hauteur, "cours": c[-1],
             "vivant": mort is None, "mort_le": jour(mort) if mort is not None else "",
-            "plus_petite_jambe": plus_petite_jambe,
+            "plus_petite_jambe": plus_petite_jambe, "i_sommet0": sommet0.barre,
             "i_plus_haut": haut0.barre, "i_plus_bas": bas.barre, "i_bos": b, "i_sommet": sommet.barre,
             "i_dernier_sommet": h1.barre,
         }
     return trouve
+
+
+def deux_touches(actif: sr.Actif, df: pd.DataFrame, m: dict) -> Optional[dict]:
+    """Touches du range « plus bas → sommet après le BOS », comptées par le scanner (zone d'offre / de demande,
+    liquidité, haut ou bas du range, déviation qui reclôture dans le range ; retour au milieu entre deux
+    touches). Renvoie le côté qui a fait 2 touches suivies d'un retour au 0,5, ou None."""
+    debut = sr._jour_iso(df["start"].iloc[m["i_plus_bas"]])
+    fin = sr._jour_iso(df["start"].iloc[m["i_sommet0"]])
+    for ln in sr.analyser_actif(actif, uts=("D",)):
+        if ln["debut_impulsion"] != debut or ln["fin_impulsion"] != fin or not ln["vivant"]:
+            continue
+        for cote in ("bas", "haut"):
+            if (ln[f"{cote}_touches"] == 2 and ln.get(f"{cote}_alerte_ts") is not None
+                    and sr.cote_suivie(ln, cote)):
+                return {"modele": sr.mr.MODELE[cote], "touche2_le": ln.get(f"{cote}_touche2_date", ""),
+                        "retour_milieu_le": ln[f"{cote}_alerte_le"],
+                        "autre_cote": ln["haut_touches" if cote == "bas" else "bas_touches"]}
+    return None
 
 
 def statut(m: dict) -> str:
@@ -169,6 +187,22 @@ def rapport(lignes: list[dict], maintenant: pd.Timestamp, n_actifs: int) -> str:
     return "\n".join(out) + "\n"
 
 
+def rapport_touches(lignes: list[dict], maintenant: pd.Timestamp, n_actifs: int) -> str:
+    out = ["# BOS, range net, 2 touches d'un côté + retour au milieu (vue D)", "",
+           f"_{maintenant.tz_convert('Europe/Paris').strftime('%d/%m/%Y %H h %M')} (Paris) — {n_actifs} actifs. "
+           f"Baisse d'au moins {BAISSE_MIN:.0%} en structure baissière, BOS, range formé par une seule jambe du plus bas "
+           f"au sommet, encore vivant, avec 2 touches d'un côté suivies d'un retour au 0,5 (actions : accumulation "
+           f"seulement)._", ""]
+    if not lignes:
+        return "\n".join(out + ["Aucun."]) + "\n"
+    out += ["| Actif | Modèle | Range | 2e touche | Retour au 0,5 | Touches de l'autre côté | Cours (position) |",
+            "|---|---|---|---|---|---|---|"]
+    for m in sorted(lignes, key=lambda m: (m["modele"], m["actif"])):
+        out.append(f"| **{m['actif']}** ({m['nom']}) | {m['modele']} | bas {m['plus_bas_le']} → haut {m['sommet_le']} | "
+                   f"{m['touche2_le']} | {m['retour_milieu_le']} | {m['autre_cote']} | {sr._p(m['cours'])} ({_v(m['position'])}) |")
+    return "\n".join(out) + "\n"
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap_ = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap_.add_argument("--symboles", help="liste séparée par des virgules (ex. AAPL,BTC/USDT)")
@@ -176,6 +210,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap_.add_argument("--sans-actions", action="store_true")
     ap_.add_argument("--baisse-min", type=float, default=BAISSE_MIN)
     ap_.add_argument("--sortie", type=Path, default=OUT)
+    ap_.add_argument("--deux-touches", action="store_true",
+                     help="garder seulement les ranges avec 2 touches d'un côté suivies d'un retour au 0,5")
     args = ap_.parse_args(argv)
     maintenant = pd.Timestamp.now(tz="UTC")
     if args.symboles:
@@ -186,6 +222,25 @@ def main(argv: Optional[list[str]] = None) -> int:
         actions = [] if args.sans_actions else sr.univers_actions()
         cryptos = sr.univers_crypto(n=args.cryptos)
     print(f"Univers : {len(actions)} actions, {len(cryptos)} cryptos", flush=True)
+    if args.deux_touches:
+        gardes = []
+        for actif in sr.charger_actifs(actions, cryptos, maintenant):
+            try:
+                df = actif.serie("D")
+                m = chercher(df, baisse_min=args.baisse_min)
+                if m and m["vivant"] and m["retour"] >= 0.5:
+                    t = deux_touches(actif, df, m)
+                    if t:
+                        gardes.append({"actif": actif.symbole, "nom": sr.nom(actif.symbole), **m, **t})
+                        print(f"{actif.symbole} : {t['modele']}", flush=True)
+            except Exception as err:  # noqa: BLE001
+                print(f"{actif.symbole} : échec ({err})", file=sys.stderr)
+        args.sortie.mkdir(parents=True, exist_ok=True)
+        (args.sortie / "recherche_bos_touches.md").write_text(rapport_touches(gardes, maintenant, len(actions) + len(cryptos)),
+                                                               encoding="utf-8")
+        pd.DataFrame(gardes).to_csv(args.sortie / "recherche_bos_touches.csv", index=False)
+        print(f"{len(gardes)} range(s) ; rapport : {args.sortie / 'recherche_bos_touches.md'}")
+        return 0
     lignes = []
     for s, df in series(actions, cryptos, maintenant).items():
         m = chercher(df, baisse_min=args.baisse_min)
