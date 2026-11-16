@@ -191,12 +191,15 @@ def touches_recentes(actif: sr.Actif, bos: bool = True, jours: int = 90, baisse_
             if not actif.crypto and cote != "bas":
                 continue
             b2 = sr.barre_de_la_touche(h, l, s.barres_touches, s.alerte, cote, 2)
-            if rng.mort is None:
+            if s.complet is not None:
+                b3 = sr.barre_extreme_apres(h, l, s.complet, (rng.haut + rng.bas) / 2, cote)
+                etat_txt = f"modèle complet : 3e touche le {jour(b3)}"
+            elif rng.mort is None:
                 etat_txt = f"en cours ({s.touches} touches)"
-            elif str(rng.sens_mort).startswith("3 touches"):
-                etat_txt = f"modèle complet : 3e touche en {rng.sens_mort.split()[-1]} le {jour(rng.mort)}"
-            else:
+            elif rng.sens_mort in ("haut", "bas"):
                 etat_txt = f"range cassé par le {rng.sens_mort} le {jour(rng.mort)}"
+            else:
+                etat_txt = f"range terminé le {jour(rng.mort)}"
             if trouve is not None and trouve["baisse"] >= baisse:
                 continue                                           # on garde la plus forte baisse
             trouve = {"actif": actif.symbole, "nom": sr.nom(actif.symbole), "modele": sr.mr.MODELE[cote],

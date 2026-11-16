@@ -39,7 +39,8 @@ Touches
   * Après un retour au milieu, une nouvelle touche a lieu quand le prix atteint (mèche ou clôture)
     la zone d'offre (ou de demande), le niveau de liquidité, ou le haut (ou le bas) du range.
   * ALERTE : 2e touche puis retour au milieu. Sans retour au milieu, pas d'alerte.
-  * 3e touche : le modèle est complet, le range s'arrête (le prix doit partir de l'autre côté).
+  * 3e touche : le modèle de ce côté est complet (plus de touche comptée de ce côté) ; le range continue pour
+    l'autre côté. Il s'arrête quand les deux côtés sont complets, ou sur une clôture au-delà de -0,3 / 1,3.
 
 Zone d'offre / de demande (cherchée de l'unité de temps du range vers le 5 min)
   * Distribution : la bougie verte avant la baisse, au sommet, avec une mèche haute d'au moins 40 % de
@@ -71,7 +72,7 @@ EXTENSION = 0.3          # niveaux -0,3 et 1,3
 LIMITE_LIQUIDITE = 0.25  # le niveau de liquidité doit être entre 0 et 0,25 (ou 0,75 et 1)
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
 TOUCHES_ALERTE = 2       # alerte à la 2e touche suivie d'un retour au milieu
-TOUCHES_MODELE = 3       # modèle complet à la 3e touche : le range s'arrête là
+TOUCHES_MODELE = 3       # modèle complet à la 3e touche (de ce côté ; l'autre côté continue)
 MOUVEMENT_MIN = 3.0      # gros mouvement : au moins 3 fois un mouvement habituel
 NB_MOUVEMENTS = 20       # mouvement habituel : médiane des 20 derniers mouvements du Zig Zag
 RECUL_MAX = 250          # bougies : recul maximal pour trouver le début d'un gros mouvement
@@ -158,6 +159,7 @@ class Cote:
     arme: bool = True                      # un retour au milieu a eu lieu depuis la dernière touche
     barres_touches: list = field(default_factory=list)
     alerte: Optional[int] = None           # bougie du retour au milieu qui suit la 2e touche
+    complet: Optional[int] = None          # bougie de la 3e touche : modèle complet de ce côté
     seuil: Optional[Seuil] = None
 
 
@@ -362,7 +364,7 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
             if rng.mort is None:
                 break
             mort_a = rng.mort
-            if rng.sens_mort in ("haut", "bas"):  # cassure (et non modèle complet à 3 touches)
+            if rng.sens_mort in ("haut", "bas"):  # cassure (et non modèles complets)
                 cassure_a = rng.mort
             i = rng.mort + 1
             continue
@@ -466,6 +468,8 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
         mid = (haut + bas) / 2
         for k in COTES:
             s = cotes[k]
+            if s.complet is not None:
+                continue                     # modèle complet de ce côté : plus de touche comptée
             extreme = haut if k == "haut" else bas
             if s.arme:
                 cible = s.seuil.prix(k, extreme, mid) if s.seuil else extreme
@@ -475,10 +479,12 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                     s.barres_touches.append(i)
                     ev.append({"type": "touche", "barre": i, "cote": k, "n": s.touches})
                     if s.touches >= TOUCHES_MODELE:
-                        # modèle complet : le prix doit maintenant partir de l'autre côté du range
-                        mort, sens = i, f"3 touches {k}"
+                        # modèle complet de ce côté : le prix doit partir de l'autre côté, qui reste suivi
+                        s.complet = i
                         ev.append({"type": "modele_complet", "barre": i, "cote": k})
-                        break
+                        if all(cotes[x].complet is not None for x in COTES):
+                            mort, sens = i, "modèles complets"
+                            break
             elif (k == "haut" and l[i] <= mid) or (k == "bas" and h[i] >= mid):
                 s.arme = True
                 ev.append({"type": "retour_milieu", "barre": i, "cote": k, "n": s.touches})
@@ -490,7 +496,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                 if s.touches == TOUCHES_ALERTE and s.alerte is None:
                     s.alerte = i
                     ev.append({"type": "alerte", "barre": i, "cote": k})
-        if mort is not None:                 # 3e touche : modèle complet, le range s'arrête
+        if mort is not None:                 # les deux côtés sont complets : le range s'arrête
             break
     rng.haut, rng.bas, rng.mort, rng.sens_mort = haut, bas, mort, sens
     rng.barre_haut, rng.barre_bas = barre_extreme["haut"], barre_extreme["bas"]

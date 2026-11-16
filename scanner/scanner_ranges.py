@@ -508,6 +508,20 @@ def barre_de_la_touche(high, low, barres_touches: list, alerte: Optional[int], c
     return debut + int(np.argmax(seg) if cote == "haut" else np.argmin(seg))
 
 
+def barre_extreme_apres(high, low, debut: Optional[int], milieu: float, cote: str) -> Optional[int]:
+    """Bougie du point extrême d'une touche qui commence à `debut` : plus haut (côté haut) ou plus bas
+    (côté bas) jusqu'au retour du prix au milieu du range (ou jusqu'à la fin)."""
+    if debut is None:
+        return None
+    fin = len(high) - 1
+    for j in range(debut, len(high)):
+        if (cote == "haut" and low[j] <= milieu) or (cote == "bas" and high[j] >= milieu):
+            fin = j
+            break
+    seg = high[debut:fin + 1] if cote == "haut" else low[debut:fin + 1]
+    return debut + int(np.argmax(seg) if cote == "haut" else np.argmin(seg))
+
+
 def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     """Une ligne du rapport pour un range."""
     niv = mr.niveaux(rng.haut, rng.bas)
@@ -548,6 +562,8 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_touches"] = s.touches
         b2 = barre_de_la_touche(df["high"].values, df["low"].values, s.barres_touches, s.alerte, cote, 2)
         ligne[f"{cote}_touche2_date"] = _quand(df, b2, ut, actif.crypto) if b2 is not None else ""
+        b3 = barre_extreme_apres(df["high"].values, df["low"].values, s.complet, (rng.haut + rng.bas) / 2, cote)
+        ligne[f"{cote}_complet_le"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         ligne[f"{cote}_retour_milieu"] = s.arme
         ligne[f"{cote}_alerte_le"] = _jour_iso(df.at[s.alerte, "end"]) if s.alerte is not None else ""
         ligne[f"{cote}_alerte_ts"] = df.at[s.alerte, "end"] if s.alerte is not None else None
@@ -834,10 +850,11 @@ def cle_range(ln: dict) -> str:
 
 
 def cote_modele(ln: dict) -> Optional[str]:
-    """Côté qui a fait 2 touches suivies d'un retour au milieu, l'autre côté n'en ayant qu'une
-    (« haut » = distribution, « bas » = accumulation) ; None sinon."""
+    """Côté qui a fait 2 touches suivies d'un retour au milieu, l'autre côté n'en ayant qu'une, ou ayant
+    déjà complété son modèle (3 touches) (« haut » = distribution, « bas » = accumulation) ; None sinon."""
     for cote, autre in (("haut", "bas"), ("bas", "haut")):
-        if (ln[f"{cote}_touches"] == 2 and ln[f"{cote}_retour_milieu"] and ln[f"{autre}_touches"] == 1
+        if (ln[f"{cote}_touches"] == 2 and ln[f"{cote}_retour_milieu"]
+                and (ln[f"{autre}_touches"] == 1 or ln[f"{autre}_touches"] >= mr.TOUCHES_MODELE)
                 and ln.get(f"{cote}_alerte_ts") is not None):
             return cote
     return None

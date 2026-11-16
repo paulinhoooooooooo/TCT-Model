@@ -75,7 +75,12 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
   - le **niveau de liquidité** ;
   - le haut (ou le bas) du range, ou au-delà, ce qui décale le range.
 - **ALERTE** : 2e touche, puis retour au milieu, sans que le range soit mort entre-temps.
-- **3e touche : le modèle est complet** et le range s'arrête (le prix doit partir de l'autre côté).
+- **3e touche : le modèle de ce côté est complet** (plus de touche comptée de ce côté). Le range continue
+  pour l'autre côté : le prix doit partir vers lui (choix du 16/11/2026). Le range s'arrête quand les deux
+  côtés sont complets, ou sur une clôture au-delà de -0,3 / 1,3.
+- Dates des touches : le point extrême de la touche (plus haut ou plus bas atteint avant le retour au milieu).
+- La notification garde un côté à 2 touches + retour au milieu si l'autre côté n'a qu'une touche, ou s'il a
+  déjà complété son modèle.
   On attend ensuite le gros mouvement suivant.
 
 ### 5. La zone d'offre / de demande

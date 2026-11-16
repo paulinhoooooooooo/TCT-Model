@@ -249,12 +249,25 @@ def test_dans_une_tendance_il_faut_un_nouveau_gros_mouvement():
     assert len(ranges) == 1 and ranges[0].mort is not None and ranges[0].haut0 == pytest.approx(150.2)
 
 
-def test_la_3e_touche_termine_le_modele():
-    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR + [113, 117, 121, 122, 118, 114, 110])
+def test_la_3e_touche_complete_le_modele_de_ce_cote_et_le_range_continue():
+    base = BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR
+    touche3 = [113, 117, 121, 122, 118, 114, 110]                      # 3e touche en haut, retour au milieu
+    df = barres(base + touche3 + [113, 117, 121, 118, 114, 110])       # le prix revient en haut une 4e fois
     rng = mr.detecter_ranges(df, mouvement_min=None)[0]
     assert rng.cotes["haut"].touches == 3 and rng.cotes["haut"].alerte is not None
-    assert rng.mort is not None and rng.sens_mort == "3 touches haut"   # plus de 4e, 5e… touche
-    assert rng.mort == len(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR) + 2   # bougie de la 3e touche
+    assert rng.cotes["haut"].complet == len(base) + 2                  # bougie de la 3e touche
+    assert rng.mort is None                                            # le range vit encore pour le bas
+    assert rng.cotes["bas"].touches == 1
+
+
+def test_le_range_s_arrete_quand_les_deux_cotes_sont_complets():
+    base = BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR + [113, 117, 121, 122, 118, 114, 110]   # haut complet
+    bas = [106, 102, 100, 104, 108, 111, 107, 103, 100]                # 2e touche en bas, milieu, 3e touche
+    df = barres(base + bas + [104, 108])
+    rng = mr.detecter_ranges(df, mouvement_min=None)[0]
+    assert rng.cotes["haut"].complet is not None and rng.cotes["bas"].touches == 3
+    assert rng.cotes["bas"].alerte == len(base) + 5                    # retour au milieu après la 2e touche
+    assert rng.mort == len(base + bas) - 1 and rng.sens_mort == "modèles complets"
 
 
 def test_couleur_des_bougies_rendement_arrondi():

@@ -195,6 +195,14 @@ def test_actions_en_accumulation_seulement_cryptos_dans_les_deux_sens():
     assert "**ETH/USDT**" in texte and "**PEP**" in texte and "**KO**" not in texte
 
 
+def test_l_autre_cote_peut_avoir_deja_complete_son_modele():
+    # TAO : distribution complète en haut (3 touches), puis 2 touches en bas suivies d'un retour au milieu
+    ln = dict(ligne(actif="TAO/USDT", alerte=MAINTENANT, sens="bas"), classe="crypto", haut_touches=3)
+    assert sr.cote_modele(ln) == "bas" and [m["actif"] for m in sr.modeles_en_cours([ln])] == ["TAO/USDT"]
+    deux_deux = dict(ligne(actif="SOL/USDT", alerte=MAINTENANT, sens="bas"), classe="crypto", haut_touches=2)
+    assert sr.cote_modele(deux_deux) is None
+
+
 def test_ligne_avec_le_range_du_zig_zag_et_la_2e_touche():
     # TSLA en 4h : range formé par la jambe 15/07 → 29/07, haut étendu le 02/11 à la 2e touche
     ln = dict(ligne(actif="TSLA", ut="4h", alerte=MAINTENANT), nom="Tesla", type_range="",
