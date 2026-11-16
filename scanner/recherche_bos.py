@@ -131,27 +131,8 @@ def deux_touches(actif: sr.Actif, df: pd.DataFrame, m: dict) -> Optional[dict]:
 
 
 def candidats(piv: list, c: np.ndarray, n: int, baisse_min: float, recul: int, bos: bool) -> dict:
-    """Plus bas d'une forte baisse en structure baissière, et jambe nette qui en part (le point suivant du
-    Zig Zag). Avec bos=True, une clôture doit passer au-dessus du dernier sommet avant le plus bas pendant
-    cette jambe. Renvoie {barre du plus bas : (plus haut de la baisse, plus bas, sommet, baisse)}."""
-    out = {}
-    for i, bas in enumerate(piv):
-        if bas.type != "bas" or i < 3 or i + 1 >= len(piv) or bas.barre < n - recul:
-            continue
-        h1, b1, h2 = piv[i - 1], piv[i - 2], piv[i - 3]
-        if not (bas.prix < b1.prix and h1.prix < h2.prix):
-            continue
-        k = i - 1
-        while k - 2 >= 0 and piv[k - 2].prix > piv[k].prix and piv[k - 1].prix > piv[k + 1].prix:
-            k -= 2
-        baisse = 1 - bas.prix / piv[k].prix
-        if baisse < baisse_min:
-            continue
-        sommet = piv[i + 1]
-        if bos and not (c[bas.barre + 1:sommet.barre + 1] > h1.prix).any():
-            continue
-        out[bas.barre] = (piv[k], bas, sommet, baisse)
-    return out
+    """Voir modeles_range.creux_apres_forte_baisse."""
+    return sr.mr.creux_apres_forte_baisse(piv, c, baisse_min=baisse_min, recul=recul, bos=bos)
 
 
 def touches_recentes(actif: sr.Actif, bos: bool = True, jours: int = 90, baisse_min: float = BAISSE_MIN,
@@ -200,9 +181,10 @@ def touches_recentes(actif: sr.Actif, bos: bool = True, jours: int = 90, baisse_
                 etat_txt = f"range cassé par le {rng.sens_mort} le {jour(rng.mort)}"
             else:
                 etat_txt = f"range terminé le {jour(rng.mort)}"
-            if trouve is not None and trouve["baisse"] >= baisse:
-                continue                                           # on garde la plus forte baisse
-            trouve = {"actif": actif.symbole, "nom": sr.nom(actif.symbole), "modele": sr.mr.MODELE[cote],
+            en_cours = s.complet is None and rng.mort is None
+            if trouve is not None and (trouve["_en_cours"], trouve["baisse"]) >= (en_cours, baisse):
+                continue                                           # priorité : en cours, puis la plus forte baisse
+            trouve = {"_en_cours": en_cours, "actif": actif.symbole, "nom": sr.nom(actif.symbole), "modele": sr.mr.MODELE[cote],
                       "baisse": baisse, "plus_bas_le": jour(bas.barre), "sommet_le": jour(sommet.barre),
                       "touche2_le": jour(b2), "retour_milieu_le": jour(s.alerte), "etat": etat_txt,
                       "cours": c[-1], "position": (rng.haut - c[-1]) / (rng.haut - rng.bas)}

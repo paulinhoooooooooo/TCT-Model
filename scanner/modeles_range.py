@@ -72,6 +72,7 @@ EXTENSION = 0.3          # niveaux -0,3 et 1,3
 LIMITE_LIQUIDITE = 0.25  # le niveau de liquidité doit être entre 0 et 0,25 (ou 0,75 et 1)
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
 TOUCHES_ALERTE = 2       # alerte à la 2e touche suivie d'un retour au milieu
+BAISSE_FORTE = 0.30      # alerte « après forte baisse » : baisse d'au moins 30 % en structure baissière
 TOUCHES_MODELE = 3       # modèle complet à la 3e touche (de ce côté ; l'autre côté continue)
 MOUVEMENT_MIN = 3.0      # gros mouvement : au moins 3 fois un mouvement habituel
 NB_MOUVEMENTS = 20       # mouvement habituel : médiane des 20 derniers mouvements du Zig Zag
@@ -349,11 +350,11 @@ def detecter_ranges(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
                            haut0=haut0, bas0=bas0, mouvement=ancre_mv if mouvement_min is not None else None,
                            type_range=type_range)
             ancre, ancre_mv = None, None              # seul le premier range après le mouvement compte
-            _vie(rng, o, h, l, c, None)
+            _vie(rng, o, h, l, c, None, pivots=pivots)
             if seuils is not None and (rng.mort is None or rng.mort > rng.validation):
                 s = seuils(rng)                   # None : range sans intérêt (mort depuis longtemps)
                 if s:
-                    _vie(rng, o, h, l, c, s, recalcul)
+                    _vie(rng, o, h, l, c, s, recalcul, pivots=pivots)
             cand, milieu_j = None, None
             if rng.mort is not None and rng.mort <= rng.validation:
                 # mort avant même d'être visible (pivot validé tard) : pas de range
@@ -421,20 +422,50 @@ def ranges_par_jambe(df: pd.DataFrame, pivots: Optional[list[Pivot]] = None,
         type_range = "+".join(t for t, g in (("apres", gros_a), ("jambe", gros_b)) if g)
         rng = RangeTCT(a=a, b=b, milieu_atteint=j, validation=v, croisement_a=croise, haut0=haut0, bas0=bas0,
                        mouvement=mv_a if gros_a else (mv_b if gros_b else None), type_range=type_range)
-        _vie(rng, o, h, l, c, None)
+        _vie(rng, o, h, l, c, None, pivots=pivots)
         if rng.mort is not None and rng.mort <= v:
             continue                               # mort avant d'être validé
         if seuils is not None:
             s_ = seuils(rng)                       # None : range sans intérêt (mort depuis longtemps)
             if s_:
-                _vie(rng, o, h, l, c, s_, recalcul)
+                _vie(rng, o, h, l, c, s_, recalcul, pivots=pivots)
         out.append(rng)
     return out
 
 
+def creux_apres_forte_baisse(pivots: list, c: np.ndarray, baisse_min: float = BAISSE_FORTE,
+                             recul: Optional[int] = None, bos: bool = False) -> dict:
+    """Plus bas d'une forte baisse en structure baissière (sommets et creux de plus en plus bas sur le Zig
+    Zag), et jambe nette qui en part (le point suivant du Zig Zag : le range va du plus bas à ce sommet).
+    Avec bos=True, une clôture doit aussi passer au-dessus du dernier sommet avant le plus bas pendant cette
+    jambe. Renvoie {bougie du plus bas : (plus haut de la baisse, plus bas, sommet, baisse)}."""
+    n = len(c)
+    out = {}
+    for i, bas in enumerate(pivots):
+        if bas.type != "bas" or i < 3 or i + 1 >= len(pivots) or (recul is not None and bas.barre < n - recul):
+            continue
+        h1, b1, h2 = pivots[i - 1], pivots[i - 2], pivots[i - 3]
+        if not (bas.prix < b1.prix and h1.prix < h2.prix):
+            continue
+        k = i - 1                                   # on remonte la baisse tant qu'elle est propre
+        while k - 2 >= 0 and pivots[k - 2].prix > pivots[k].prix and pivots[k - 1].prix > pivots[k + 1].prix:
+            k -= 2
+        baisse = 1 - bas.prix / pivots[k].prix
+        if baisse < baisse_min:
+            continue
+        sommet = pivots[i + 1]
+        if bos and not (c[bas.barre + 1:sommet.barre + 1] > h1.prix).any():
+            continue
+        out[bas.barre] = (pivots[k], bas, sommet, baisse)
+    return out
+
+
 def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
-         recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None) -> None:
-    """Rejoue le range bougie par bougie depuis le retour au milieu : décalages, mort, touches, alertes."""
+         recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None,
+         pivots: Optional[list] = None) -> None:
+    """Rejoue le range bougie par bougie depuis le retour au milieu : décalages, mort, touches, alertes.
+    Avec `pivots` (Zig Zag), une déviation n'étend le range que si son extrême est un point du Zig Zag,
+    une fois ce point validé ; une simple mèche en déviation ne déplace rien."""
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
     for k in COTES:
@@ -446,7 +477,9 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     # Zone de déviation (entre 0 et -0,3, ou entre 1 et 1,3) : le range ne bouge pas tant que le prix
     # n'est pas revenu dedans. Clôture au-delà de -0,3 (ou 1,3) : range mort. Clôture revenue dans le
     # range : le haut (ou le bas) est étendu au point extrême atteint pendant la déviation.
-    deviation = {"haut": None, "bas": None}          # (prix extrême, bougie) de la déviation en cours
+    deviation = {"haut": None, "bas": None}          # (prix extrême, bougie, début) de la déviation en cours
+    points = None if pivots is None else {k: [p for p in pivots if p.type == k] for k in COTES}
+    attente = {"haut": None, "bas": None}            # extension en attente de la validation du point
     for i in range(rng.milieu_atteint + 1, len(c)):
         hauteur = haut - bas
         if c[i] > haut + EXTENSION * hauteur or c[i] < bas - EXTENSION * hauteur:
@@ -454,17 +487,30 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
             ev.append({"type": "mort", "barre": i, "cote": sens})
             break
         if h[i] > haut and (deviation["haut"] is None or h[i] > deviation["haut"][0]):
-            deviation["haut"] = (h[i], i)
+            deviation["haut"] = (h[i], i, i if deviation["haut"] is None else deviation["haut"][2])
         if l[i] < bas and (deviation["bas"] is None or l[i] < deviation["bas"][0]):
-            deviation["bas"] = (l[i], i)
-        if deviation["haut"] is not None and c[i] <= haut:      # retour dans le range : extension
-            haut, barre_extreme["haut"] = deviation["haut"]
-            a_recalculer["haut"], deviation["haut"] = True, None
-            ev.append({"type": "decalage", "barre": i, "cote": "haut", "prix": haut})
-        if deviation["bas"] is not None and c[i] >= bas:
-            bas, barre_extreme["bas"] = deviation["bas"]
-            a_recalculer["bas"], deviation["bas"] = True, None
-            ev.append({"type": "decalage", "barre": i, "cote": "bas", "prix": bas})
+            deviation["bas"] = (l[i], i, i if deviation["bas"] is None else deviation["bas"][2])
+        for k in COTES:
+            dev = deviation[k]
+            if dev is not None and ((k == "haut" and c[i] <= haut) or (k == "bas" and c[i] >= bas)):
+                deviation[k] = None                              # retour dans le range
+                if points is None:
+                    attente[k] = (dev[0], dev[1], i)
+                else:                                            # un point du Zig Zag dans la déviation ?
+                    p = next((q for q in points[k] if dev[2] <= q.barre <= i), None)
+                    if p is not None:
+                        attente[k] = (p.prix, p.barre, max(i, p.confirme))
+            if attente[k] is not None and i >= attente[k][2]:   # extension (point validé)
+                prix, j, _ = attente[k]
+                attente[k] = None
+                if (k == "haut" and prix > haut) or (k == "bas" and prix < bas):
+                    if k == "haut":
+                        haut = prix
+                    else:
+                        bas = prix
+                    barre_extreme[k] = j
+                    a_recalculer[k] = True
+                    ev.append({"type": "decalage", "barre": i, "cote": k, "prix": prix})
         mid = (haut + bas) / 2
         for k in COTES:
             s = cotes[k]

@@ -585,6 +585,10 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
         df = actif.serie(ut)
         if len(df) < 30:
             continue
+        o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+        pivots = mr.zigzag(h, l, c, o)
+        # vue D : ranges qui partent du plus bas d'une forte baisse (alerte « après forte baisse »)
+        fortes = mr.creux_apres_forte_baisse(pivots, c, recul=mr.RECUL_JAMBES.get(ut)) if ut == "D" else {}
 
         def seuils(rng: mr.RangeTCT, df=df, ut=ut):
             if rng.mort is not None and df.at[rng.mort, "end"] < limite:
@@ -595,10 +599,13 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
             return mr.seuil_cote(df, ut, actif.barres, cote, barre_extreme, barre_milieu, haut, bas)
 
         # Un range par jambe du Zig Zag : des ranges dans des ranges, chacun suivi pour lui-même
-        for rng in mr.ranges_par_jambe(df, seuils=seuils, recalcul=recalcul, recul=mr.RECUL_JAMBES.get(ut),
-                                       mouvement_min=mouvement_min or mr.MOUVEMENT_MIN):
+        for rng in mr.ranges_par_jambe(df, pivots=pivots, seuils=seuils, recalcul=recalcul,
+                                       recul=mr.RECUL_JAMBES.get(ut), mouvement_min=mouvement_min or mr.MOUVEMENT_MIN):
             if rng.vivant or df.at[rng.mort, "end"] >= limite:
-                lignes.append(decrire(actif, ut, df, rng))
+                ln = decrire(actif, ut, df, rng)
+                fb = fortes.get(rng.a.barre)
+                ln["forte_baisse"] = fb[3] if fb is not None and rng.b.barre == fb[2].barre else np.nan
+                lignes.append(ln)
     return lignes
 
 
@@ -922,6 +929,40 @@ def messages_modeles(modeles: list[dict], maintenant: pd.Timestamp, veille: Opti
     return messages
 
 
+def modeles_forte_baisse(modeles: list[dict]) -> list[dict]:
+    """Modèles en cours (vue D) dont le range part du plus bas d'une forte baisse, par une seule jambe."""
+    return [ln for ln in modeles if ln["ut"] == "D" and pd.notna(ln.get("forte_baisse", np.nan))]
+
+
+def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
+                         max_octets: int = 3700) -> Optional[tuple[str, str]]:
+    """Notification à part : modèles après une forte baisse (2e touche + retour au 0,5, 3e touche attendue)."""
+    if not fortes:
+        return None
+    veille = veille or set()
+    lignes = []
+    for ln in sorted(fortes, key=lambda ln: (cle_range(ln) in veille, ln["actif"])):
+        cote = cote_modele(ln)
+        nouveau = "🆕 " if cle_range(ln) not in veille else ""
+        lignes.append(f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
+                      f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)} · "
+                      f"retour au 0,5 le {_date(ln.get(f'{cote}_alerte_ts'))[:6]}{_date(ln.get(f'{cote}_alerte_ts'))[8:]} · "
+                      f"baisse −{round(100 * ln['forte_baisse'])} %")
+    pied = "Après une baisse d'au moins 30 % : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D)."
+    if lien:
+        pied += f"\nRapport complet : {lien}"
+    corps, gardees = "", 0
+    for k, x in enumerate(lignes):
+        essai = "\n".join(lignes[:k + 1]) + "\n\n" + pied
+        if len(essai.encode()) > max_octets:
+            break
+        corps, gardees = essai, k + 1
+    if gardees < len(lignes):
+        corps = "\n".join(lignes[:gardees]) + f"\n… et {len(lignes) - gardees} autres dans le rapport.\n\n" + pied
+    n_nouveaux = sum(cle_range(ln) not in veille for ln in fortes)
+    return (f"Après forte baisse : {len(fortes)} modèle{'s' if len(fortes) > 1 else ''} (dont {n_nouveaux} 🆕)", corps)
+
+
 def ordre_d_envoi(messages: list) -> list:
     """ntfy affiche le dernier message reçu en haut : on envoie à l'envers pour que le 1er message du D
     se retrouve en haut du téléphone, et que la liste se lise de haut en bas (D, puis 4h)."""
@@ -943,13 +984,15 @@ def nouvelles_alertes(alertes_recentes: list[dict], etat: dict) -> list[dict]:
 
 
 def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
-                 liste: Optional[list[str]] = None) -> dict:
+                 liste: Optional[list[str]] = None, liste_forte_baisse: Optional[list[str]] = None) -> dict:
     garde = maintenant - pd.Timedelta(days=GARDE_ALERTES)
     memo = {k: v for k, v in (etat.get("alertes_envoyees") or {}).items() if pd.Timestamp(v, tz="UTC") >= garde}
     for a in envoyees:
         memo[a["id"]] = maintenant.strftime("%Y-%m-%d")
     return {"genere_le": maintenant.strftime("%Y-%m-%dT%H:%M:%SZ"), "alertes_envoyees": memo,
-            "liste": sorted(liste) if liste is not None else etat.get("liste", [])}
+            "liste": sorted(liste) if liste is not None else etat.get("liste", []),
+            "liste_forte_baisse": (sorted(liste_forte_baisse) if liste_forte_baisse is not None
+                                   else etat.get("liste_forte_baisse", []))}
 
 
 # =============================================================================
@@ -1016,19 +1059,24 @@ def main(argv: Optional[list[str]] = None) -> int:
     modeles = modeles_en_cours(lignes)
     veille = set(etat.get("liste") or [])
     messages = messages_modeles(modeles, maintenant, veille, args.lien, args.jours) if modeles else []
+    # Alerte à part, en haut du téléphone (envoyée en dernier) : modèles après une forte baisse
+    fortes = modeles_forte_baisse(modeles)
+    m_fb = message_forte_baisse(fortes, set(etat.get("liste_forte_baisse") or []), args.lien)
+    a_envoyer = ordre_d_envoi(messages) + ([m_fb] if m_fb else [])
     (args.sortie / "notification.md").write_text(
-        "\n\n".join(f"# {t}\n\n{m}" for t, m in messages) + "\n", encoding="utf-8")
+        "\n\n".join(f"# {t}\n\n{m}" for t, m in ([m_fb] if m_fb else []) + messages) + "\n", encoding="utf-8")
     envoye = True
     if args.notifier:
-        for k, (titre, texte) in enumerate(ordre_d_envoi(messages)):
+        for k, (titre, texte) in enumerate(a_envoyer):
             if k:
                 time.sleep(5)                      # plusieurs messages : ne pas déclencher le quota de ntfy
             envoye = notifier.send(titre, texte, click=args.lien) and envoye
     # La liste n'est retenue comme « liste d'hier » que si elle a bien été envoyée
     liste = [cle_range(ln) for ln in modeles] if envoye else None
+    liste_fb = [cle_range(ln) for ln in fortes] if envoye else None
     (args.sortie / "etat_ranges.json").write_text(
-        json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste), ensure_ascii=False, indent=1),
-        encoding="utf-8")
+        json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb),
+                   ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(recentes)} alerte(s) récente(s), {len(nouvelles)} nouvelle(s) ; rapport : "
           f"{args.sortie / 'rapport_ranges.md'}")
     # Trop d'actifs en échec : données manquantes, le passage est signalé en échec

@@ -150,3 +150,15 @@ rapport indique où il a été trouvé.
 - **Volume d'alertes.** Sans la règle du gros mouvement, le passage complet du 08/11/2026 trouvait
   104 alertes sur 5 jours ; la sélection actuelle (2 touches d'un côté + retour au milieu, 1 de l'autre,
   10 % minimum) est plus stricte.
+
+## Ajouts du 16/11/2026
+
+- **Extension du range seulement sur un point du Zig Zag.** Une déviation (entre 0 et -0,3, ou entre 1 et 1,3)
+  n'étend le haut (ou le bas) que si son extrême est un point du Zig Zag, une fois ce point validé. Une simple
+  mèche en déviation ne déplace rien, et la limite -0,3 / 1,3 reste celle du range (cas de BTC en mars 2026 :
+  le range meurt sur la clôture du 16/03/26).
+- **Alerte « après forte baisse »** (notification à part, en haut du téléphone), vue D :
+  - une baisse d'au moins 30 % avec des sommets et des creux de plus en plus bas sur le Zig Zag ;
+  - le range est la jambe nette qui part du plus bas (du plus bas au sommet suivant), sans BOS obligatoire ;
+  - 2 touches d'un côté suivies d'un retour au 0,5, 3e touche pas encore faite ;
+  - cryptos : accumulation et distribution ; actions : accumulation seulement ; 🆕 pour les nouveaux.

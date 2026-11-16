@@ -203,6 +203,23 @@ def test_l_autre_cote_peut_avoir_deja_complete_son_modele():
     assert sr.cote_modele(deux_deux) is None
 
 
+def test_alerte_apres_forte_baisse():
+    zec = dict(ligne(actif="ZEC/USDT", alerte=MAINTENANT), classe="crypto", nom="Zcash", forte_baisse=0.38,
+               range_premier="bas", range_haut_date="21/10/26", range_bas_date="18/10/26", haut_touche2_date="29/10/26")
+    autre = dict(ligne(actif="ETH/USDT", alerte=MAINTENANT), classe="crypto", forte_baisse=np.nan)
+    fortes = sr.modeles_forte_baisse(sr.modeles_en_cours([zec, autre]))
+    assert [m["actif"] for m in fortes] == ["ZEC/USDT"]
+    titre, corps = sr.message_forte_baisse(fortes, veille=set(), lien="https://exemple/rapport")
+    assert titre == "Après forte baisse : 1 modèle (dont 1 🆕)"
+    assert corps.startswith("🆕 ZEC (Zcash) · distribution · range : bas 18/10/26 → haut 21/10/26 · "
+                            "2e touche en haut le 29/10/26 · retour au 0,5 le ")
+    assert "baisse −38 %" in corps and "https://exemple/rapport" in corps
+    assert sr.message_forte_baisse([], set()) is None
+    etat = sr.etat_suivant({}, [], MAINTENANT, ["a"], [sr.cle_range(zec)])
+    assert etat["liste_forte_baisse"] == [sr.cle_range(zec)]
+    assert sr.message_forte_baisse(fortes, set(etat["liste_forte_baisse"]))[0].endswith("(dont 0 🆕)")
+
+
 def test_ligne_avec_le_range_du_zig_zag_et_la_2e_touche():
     # TSLA en 4h : range formé par la jambe 15/07 → 29/07, haut étendu le 02/11 à la 2e touche
     ln = dict(ligne(actif="TSLA", ut="4h", alerte=MAINTENANT), nom="Tesla", type_range="",

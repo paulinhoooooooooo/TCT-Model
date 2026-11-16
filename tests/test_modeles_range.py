@@ -88,7 +88,21 @@ def test_deviation_etend_le_range_seulement_au_retour_dans_le_range():
     assert rng.cotes["haut"].touches == 2
     df = _avec_bougie(df, 121, 119, 121.2, 118.8)                   # clôture revenue dans le range
     (rng,) = mr.detecter_ranges(df, mouvement_min=None)
-    assert rng.vivant and rng.haut == 128                           # étendu au point de la déviation
+    assert rng.vivant and rng.haut == pytest.approx(120.2)        # 128 pas encore validé par le Zig Zag
+    df = _avec_bougie(df, 119, 117, 119.2, 116.8)                   # 2e bougie rouge : sommet validé
+    (rng,) = mr.detecter_ranges(df, mouvement_min=None)
+    assert rng.vivant and rng.haut == 128                           # étendu au point du Zig Zag
+
+
+def test_une_simple_meche_en_deviation_n_etend_pas_le_range():
+    # mèche à 124 en zone de déviation, mais pas de sommet du Zig Zag (la hausse continue juste après) :
+    # le range ne bouge pas (cas de BTC en mars 2026)
+    df = _avec_bougie(barres(BAISSE + HAUSSE + REPLI + [111, 113, 115, 117, 119]), 119, 119.5, 124, 118.8)
+    df = _avec_bougie(df, 119.5, 121, 121.2, 119.3)
+    df = _avec_bougie(df, 121, 122, 122.2, 120.8)
+    df = _avec_bougie(df, 122, 119, 122.2, 118.8)                   # clôture dans le range
+    (rng,) = mr.detecter_ranges(df, mouvement_min=None)
+    assert rng.vivant and rng.haut == pytest.approx(120.2)
 
 
 def test_cloture_au_dela_de_la_deviation_tue_le_range_sans_l_etendre():
@@ -231,7 +245,7 @@ def test_zone_et_liquidite_recalculees_sur_le_nouveau_haut():
 
     rng = mr.detecter_ranges(df, seuils=lambda r: {"haut": mr.Seuil(), "bas": mr.Seuil()},
                              mouvement_min=None, recalcul=recalcul)[-1]
-    i_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2) - 1          # bougie de la mèche à 121,2
+    i_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2)          # sommet du Zig Zag (2 bougies à 121,2 : la dernière)
     assert appels == [("haut", i_haut, len(df) - 1, pytest.approx(121.2), pytest.approx(99.8))]
     assert rng.cotes["haut"].seuil is nouveau                      # en haut du range décalé
     assert rng.cotes["bas"].seuil.liquidite is None                # le bas n'a pas bougé
@@ -317,3 +331,20 @@ def test_chaque_range_meurt_seul():
     ranges = {(round(r.haut0, 1), round(r.bas0, 1)): r for r in mr.ranges_par_jambe(df)}
     assert ranges[(120.2, 99.8)].mort is not None                      # clôture au-delà de son -0,3
     assert ranges[(120.2, 108.8)].mort is not None                     # et de celui du range intérieur
+
+
+def test_creux_apres_une_forte_baisse_et_jambe_nette():
+    from zigzag import Pivot
+    P = lambda b, prix, ty: Pivot(b, prix, ty, b + 2)                                   # noqa: E731
+    # sommets et creux de plus en plus bas : 100 -> 80 -> 90 -> 70 -> 78 -> 55 (−45 %), puis sommet 75
+    piv = [P(0, 100, "haut"), P(5, 80, "bas"), P(10, 90, "haut"), P(15, 70, "bas"), P(20, 78, "haut"),
+           P(25, 55, "bas"), P(30, 75, "haut"), P(35, 62, "bas")]
+    c = np.full(40, 60.0)
+    trouves = mr.creux_apres_forte_baisse(piv, c)
+    assert sorted(trouves) == [15, 25]                                                  # 100 -> 70 : −30 %
+    h0, bas, sommet, baisse = trouves[25]
+    assert h0.prix == 100 and sommet.barre == 30 and baisse == pytest.approx(0.45)
+    assert mr.creux_apres_forte_baisse(piv, c, baisse_min=0.5) == {}                    # baisse trop faible
+    assert mr.creux_apres_forte_baisse(piv, c, bos=True) == {}                          # pas de clôture > 78
+    c[28] = 79
+    assert list(mr.creux_apres_forte_baisse(piv, c, bos=True)) == [25]                  # BOS pendant la jambe
