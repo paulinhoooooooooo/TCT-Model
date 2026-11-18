@@ -168,3 +168,7 @@ rapport indique où il a été trouvé.
 - **Notification : seulement l'alerte « après forte baisse ».** Les autres modèles (D et 4h) ne sont plus
   envoyés sur le téléphone ; ils restent dans le rapport (`rapport_ranges.md`, `ranges.csv`). S'il n'y a
   aucun modèle après forte baisse, rien n'est envoyé. L'alerte d'échec du passage reste envoyée.
+- **Un seul décalage par côté, par la 2e touche.** Le haut (ou le bas) ne se décale qu'une fois : sur le point
+  du Zig Zag de la 2e touche de ce côté (entre la 2e touche et le retour au milieu qui la suit). Une déviation
+  plus tard (3e touche, ou côté déjà complet) ne déplace plus rien : la limite -0,3 / 1,3 reste fixe et une
+  clôture au-delà tue le range (cas de DOGE : bas jamais décalé, range mort le 10/11/26).

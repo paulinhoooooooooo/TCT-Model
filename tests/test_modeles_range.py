@@ -94,6 +94,28 @@ def test_deviation_etend_le_range_seulement_au_retour_dans_le_range():
     assert rng.vivant and rng.haut == 128                           # étendu au point du Zig Zag
 
 
+def _deux_touches_puis_deviation_a_la_3e():
+    """Range 99,8 - 120,2 ; 2e touche en déviation à 128 (décalage), retour au milieu, puis 3e touche en
+    déviation à 131 avec un sommet du Zig Zag et une clôture revenue dans le range."""
+    df = _avec_bougie(barres(BAISSE + HAUSSE + REPLI + [111, 113, 115, 117, 119]), 119, 121, 128, 118.8)
+    df = _avec_bougie(df, 121, 119, 121.2, 118.8)
+    df = _avec_bougie(df, 119, 117, 119.2, 116.8)                   # sommet 128 validé : haut = 128
+    for c0, c1 in [(117, 115), (115, 113), (113, 111), (111, 116), (116, 120), (120, 124), (124, 127)]:
+        df = _avec_bougie(df, c0, c1, max(c0, c1) + 0.2, min(c0, c1) - 0.2)
+    df = _avec_bougie(df, 127, 127.5, 131, 126.8)                    # 3e touche : mèche à 131 (déviation)
+    df = _avec_bougie(df, 127.5, 125, 127.7, 124.8)                  # clôture revenue dans le range
+    df = _avec_bougie(df, 125, 122, 125.2, 121.8)                    # sommet 131 validé par le Zig Zag
+    return df
+
+
+def test_le_range_ne_se_decale_qu_une_fois_par_la_2e_touche():
+    (rng,) = mr.detecter_ranges(_deux_touches_puis_deviation_a_la_3e(), mouvement_min=None)
+    haut = rng.cotes["haut"]
+    assert haut.touches == 3 and haut.complet is not None
+    assert rng.vivant and rng.haut == 128                           # 131 (3e touche) ne décale pas le range
+    assert [e["prix"] for e in rng.evenements if e["type"] == "decalage"] == [128]
+
+
 def test_une_simple_meche_en_deviation_n_etend_pas_le_range():
     # mèche à 124 en zone de déviation, mais pas de sommet du Zig Zag (la hausse continue juste après) :
     # le range ne bouge pas (cas de BTC en mars 2026)

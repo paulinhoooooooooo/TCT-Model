@@ -465,7 +465,8 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
          pivots: Optional[list] = None) -> None:
     """Rejoue le range bougie par bougie depuis le retour au milieu : décalages, mort, touches, alertes.
     Avec `pivots` (Zig Zag), une déviation n'étend le range que si son extrême est un point du Zig Zag,
-    une fois ce point validé ; une simple mèche en déviation ne déplace rien."""
+    une fois ce point validé ; une simple mèche en déviation ne déplace rien. Chaque côté ne se décale
+    qu'une fois, par sa 2e touche ; ensuite la limite -0,3 / 1,3 ne bouge plus."""
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
     for k in COTES:
@@ -480,6 +481,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     deviation = {"haut": None, "bas": None}          # (prix extrême, bougie, début) de la déviation en cours
     points = None if pivots is None else {k: [p for p in pivots if p.type == k] for k in COTES}
     attente = {"haut": None, "bas": None}            # extension en attente de la validation du point
+    decale = {"haut": False, "bas": False}           # le côté a déjà été décalé (une fois au plus)
     for i in range(rng.milieu_atteint + 1, len(c)):
         hauteur = haut - bas
         if c[i] > haut + EXTENSION * hauteur or c[i] < bas - EXTENSION * hauteur:
@@ -503,7 +505,15 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
             if attente[k] is not None and i >= attente[k][2]:   # extension (point validé)
                 prix, j, _ = attente[k]
                 attente[k] = None
+                # Un seul décalage par côté, et seulement par la 2e touche (18/11/2026) : le point doit se
+                # trouver entre la 2e touche et le retour au milieu qui la suit.
+                s2 = cotes[k]
+                deuxieme = (len(s2.barres_touches) >= 2 and s2.barres_touches[1] <= j
+                            and (s2.alerte is None or j <= s2.alerte))
+                if decale[k] or not deuxieme:
+                    continue
                 if (k == "haut" and prix > haut) or (k == "bas" and prix < bas):
+                    decale[k] = True
                     if k == "haut":
                         haut = prix
                     else:
