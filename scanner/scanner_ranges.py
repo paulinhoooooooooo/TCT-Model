@@ -1054,17 +1054,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         rapport(lignes, nouvelles, maintenant, len(actifs), erreurs, args.jours), encoding="utf-8")
     cols = [c for c in (lignes[0].keys() if lignes else []) if not c.endswith("_ts")]
     pd.DataFrame(lignes, columns=cols or None).to_csv(args.sortie / "ranges.csv", index=False)
-    # Notification de la nuit : la liste des modèles en cours (au moins 2 touches d'un côté), 🆕 pour ceux
-    # qui n'étaient pas dans la liste de la veille.
+    # Notification de la nuit (depuis le 18/11/2026) : seulement les modèles après une forte baisse.
+    # Les autres modèles en cours restent dans le rapport, sans notification ; rien n'est envoyé s'il n'y en a pas.
     modeles = modeles_en_cours(lignes)
-    veille = set(etat.get("liste") or [])
-    messages = messages_modeles(modeles, maintenant, veille, args.lien, args.jours) if modeles else []
-    # Alerte à part, en haut du téléphone (envoyée en dernier) : modèles après une forte baisse
     fortes = modeles_forte_baisse(modeles)
     m_fb = message_forte_baisse(fortes, set(etat.get("liste_forte_baisse") or []), args.lien)
-    a_envoyer = ordre_d_envoi(messages) + ([m_fb] if m_fb else [])
+    a_envoyer = [m_fb] if m_fb else []
     (args.sortie / "notification.md").write_text(
-        "\n\n".join(f"# {t}\n\n{m}" for t, m in ([m_fb] if m_fb else []) + messages) + "\n", encoding="utf-8")
+        "\n\n".join(f"# {t}\n\n{m}" for t, m in a_envoyer) or "Aucun modèle après forte baisse : pas de notification.",
+        encoding="utf-8")
     envoye = True
     if args.notifier:
         for k, (titre, texte) in enumerate(a_envoyer):

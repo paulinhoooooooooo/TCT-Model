@@ -1,9 +1,9 @@
 # Règles du scanner : modèles d'accumulation et de distribution
 
 Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
-stables). Il cherche les ranges en **D et 4h** (le W est retiré depuis le 11/11/2026). Il t'envoie une notification sur le téléphone (ntfy)
-dès qu'un range a fait **2 touches du même côté, suivies d'un retour au milieu**. Sans retour au
-milieu, il n'envoie rien.
+stables). Il cherche les ranges en **D et 4h** (le W est retiré depuis le 11/11/2026). Depuis le 18/11/2026, il ne t'envoie sur le téléphone (ntfy)
+que les modèles **après une forte baisse** (voir « Ajouts du 16/11/2026 »). Les autres modèles restent
+dans le rapport, sans notification.
 
 | Fichier | Rôle |
 |---|---|
@@ -125,7 +125,7 @@ rapport indique où il a été trouvé.
 | 1re touche | Le haut et le bas du range comptent ; les deux côtés sont suivis |
 | Décalage | Décaler sur la mèche et recalculer tous les niveaux |
 | Mèche « importante » | Au moins 40 % de la hauteur de la bougie |
-| Notification de la nuit | Ranges valides d'au moins 10 % avec 2 touches d'un côté suivies d'un retour au milieu et 1 touche de l'autre ; nom entre parenthèses ; 🆕 pour ceux qui n'étaient pas dans la liste de la veille |
+| Notification de la nuit | Depuis le 18/11/2026 : seulement l'alerte « après forte baisse ». Avant : ranges valides d'au moins 10 % avec 2 touches d'un côté suivies d'un retour au milieu et 1 touche de l'autre ; nom entre parenthèses ; 🆕 pour ceux qui n'étaient pas dans la liste de la veille |
 | Tri (11/11/2026) | Actions : accumulations seulement ; cryptos : accumulations et distributions |
 | Présentation (11/11/2026) | Tous les modèles, un message par unité de temps, le D en haut du téléphone ; chaque ligne donne le range par ses deux points du Zig Zag (pas le haut ou le bas étendu) et la date de la 2e touche : « TSLA (Tesla) · distribution · range : haut 15/07/26 09h30 → bas 29/07/26 13h30 · 2e touche en haut le 02/11/26 09h30 » |
 
@@ -162,3 +162,9 @@ rapport indique où il a été trouvé.
   - le range est la jambe nette qui part du plus bas (du plus bas au sommet suivant), sans BOS obligatoire ;
   - 2 touches d'un côté suivies d'un retour au 0,5, 3e touche pas encore faite ;
   - cryptos : accumulation et distribution ; actions : accumulation seulement ; 🆕 pour les nouveaux.
+
+## Changement du 18/11/2026
+
+- **Notification : seulement l'alerte « après forte baisse ».** Les autres modèles (D et 4h) ne sont plus
+  envoyés sur le téléphone ; ils restent dans le rapport (`rapport_ranges.md`, `ranges.csv`). S'il n'y a
+  aucun modèle après forte baisse, rien n'est envoyé. L'alerte d'échec du passage reste envoyée.

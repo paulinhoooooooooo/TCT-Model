@@ -2,9 +2,11 @@
 
 Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
 stables, cours Binance). Chaque jambe du Zig Zag forme un range (des ranges dans des ranges), en
-**D et 4h**. Il envoie sur le téléphone (ntfy) les ranges **valides d'au moins 10 %** qui ont fait
-**2 touches d'un côté suivies d'un retour au milieu, et 1 touche de l'autre** (accumulations seulement pour les actions, accumulations et distributions pour les cryptos), avec le nom de l'action
-ou de la crypto entre parenthèses et 🆕 devant ceux qui n'étaient pas dans la liste de la veille.
+**D et 4h**. Depuis le 18/11/2026, il n'envoie sur le téléphone (ntfy) que les modèles **après une forte
+baisse** (vue D, baisse d'au moins 30 %) : **2 touches d'un côté suivies d'un retour au 0,5, 3e touche
+attendue** (accumulations seulement pour les actions, accumulations et distributions pour les cryptos),
+avec le nom entre parenthèses et 🆕 devant les nouveaux. Rien n'est envoyé s'il n'y en a pas. Les autres
+modèles en cours restent dans le rapport, sans notification.
 
 Règles complètes : [`docs/REGLES.md`](docs/REGLES.md).
 
