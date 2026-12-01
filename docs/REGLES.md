@@ -178,3 +178,7 @@ rapport indique où il a été trouvé.
 - **2e touche au même prix que la 1re ou au-delà** (tweet de cycle insider du 23/11) : plus haute ou au même
   prix en haut, plus basse ou au même prix en bas. Entrer dans la zone d'offre / de demande ou toucher la
   liquidité ne suffit plus pour la 2e touche ; ça compte toujours pour la 3e.
+- **Espace temps 2/3 - 1/3** (même tweet) : la 3e touche arrive en général deux fois plus vite après la 2e que
+  la 2e après la 1re. Un modèle qui attend sa 3e touche est retiré quand l'attente depuis la 2e touche dépasse
+  l'écart entre la 1re et la 2e (au-delà de 1/2 - 1/2). Comptage en bougies, de point extrême à point extrême
+  (colonnes `*_ecart_touches_12`, `*_attente_3e`, `*_trop_tard` de `ranges.csv`).

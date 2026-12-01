@@ -203,6 +203,15 @@ def test_l_autre_cote_peut_avoir_deja_complete_son_modele():
     assert sr.cote_modele(deux_deux) is None
 
 
+def test_espace_temps_3e_touche_trop_tardive():
+    # 1re touche bougie 10, 2e touche bougie 40 (30 bougies d'écart) : modèle gardé jusqu'à 30 bougies d'attente
+    assert not sr.troisieme_trop_tard(10, 40, 70) and sr.troisieme_trop_tard(10, 40, 71)
+    assert not sr.troisieme_trop_tard(None, 40, 500)
+    ln = ligne(alerte=MAINTENANT, sens="bas")
+    assert sr.cote_modele(ln) == "bas"
+    assert sr.cote_modele(dict(ln, bas_trop_tard=True)) is None
+
+
 def test_alerte_apres_forte_baisse():
     zec = dict(ligne(actif="ZEC/USDT", alerte=MAINTENANT), classe="crypto", nom="Zcash", forte_baisse=0.38,
                range_premier="bas", range_haut_date="21/10/26", range_bas_date="18/10/26", haut_touche2_date="29/10/26")

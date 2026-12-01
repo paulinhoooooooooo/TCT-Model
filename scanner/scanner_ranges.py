@@ -522,6 +522,15 @@ def barre_extreme_apres(high, low, debut: Optional[int], milieu: float, cote: st
     return debut + int(np.argmax(seg) if cote == "haut" else np.argmin(seg))
 
 
+def troisieme_trop_tard(b1: Optional[int], b2: Optional[int], derniere: int) -> bool:
+    """Espace temps 2/3 - 1/3 (01/12/2026) : la 3e touche arrive en général deux fois plus vite après la 2e
+    que la 2e après la 1re. Le modèle est abandonné quand l'attente depuis la 2e touche dépasse l'écart
+    entre la 1re et la 2e (au-delà de 1/2 - 1/2). Compté en bougies, comme sur le graphique."""
+    if b1 is None or b2 is None:
+        return False
+    return derniere - b2 > b2 - b1
+
+
 def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     """Une ligne du rapport pour un range."""
     niv = mr.niveaux(rng.haut, rng.bas)
@@ -562,6 +571,10 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_touches"] = s.touches
         b2 = barre_de_la_touche(df["high"].values, df["low"].values, s.barres_touches, s.alerte, cote, 2)
         ligne[f"{cote}_touche2_date"] = _quand(df, b2, ut, actif.crypto) if b2 is not None else ""
+        b1 = s.barres_touches[0] if s.barres_touches else None
+        ligne[f"{cote}_ecart_touches_12"] = b2 - b1 if b1 is not None and b2 is not None else np.nan  # bougies
+        ligne[f"{cote}_attente_3e"] = len(df) - 1 - b2 if b2 is not None else np.nan                    # bougies
+        ligne[f"{cote}_trop_tard"] = s.touches == 2 and troisieme_trop_tard(b1, b2, len(df) - 1)
         b3 = barre_extreme_apres(df["high"].values, df["low"].values, s.complet, (rng.haut + rng.bas) / 2, cote)
         ligne[f"{cote}_complet_le"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         ligne[f"{cote}_retour_milieu"] = s.arme
@@ -858,11 +871,13 @@ def cle_range(ln: dict) -> str:
 
 def cote_modele(ln: dict) -> Optional[str]:
     """Côté qui a fait 2 touches suivies d'un retour au milieu, l'autre côté n'en ayant qu'une, ou ayant
-    déjà complété son modèle (3 touches) (« haut » = distribution, « bas » = accumulation) ; None sinon."""
+    déjà complété son modèle (3 touches) (« haut » = distribution, « bas » = accumulation) ; None sinon.
+    Un côté dont la 3e touche tarde trop (espace temps 2/3 - 1/3 dépassé) n'est plus un modèle."""
     for cote, autre in (("haut", "bas"), ("bas", "haut")):
         if (ln[f"{cote}_touches"] == 2 and ln[f"{cote}_retour_milieu"]
                 and (ln[f"{autre}_touches"] == 1 or ln[f"{autre}_touches"] >= mr.TOUCHES_MODELE)
-                and ln.get(f"{cote}_alerte_ts") is not None):
+                and ln.get(f"{cote}_alerte_ts") is not None
+                and not ln.get(f"{cote}_trop_tard", False)):
             return cote
     return None
 
