@@ -528,7 +528,12 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                 continue                     # modèle complet de ce côté : plus de touche comptée
             extreme = haut if k == "haut" else bas
             if s.arme:
-                cible = s.seuil.prix(k, extreme, mid) if s.seuil else extreme
+                if s.touches == 1:
+                    # 2e touche : au même prix que la 1re ou au-delà (plus haute en haut, plus basse en bas),
+                    # la zone et la liquidité ne suffisent pas (01/12/2026)
+                    cible = extreme
+                else:
+                    cible = s.seuil.prix(k, extreme, mid) if s.seuil else extreme
                 if (k == "haut" and h[i] >= cible) or (k == "bas" and l[i] <= cible):
                     s.touches += 1
                     s.arme = False

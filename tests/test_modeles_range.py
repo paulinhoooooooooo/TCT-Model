@@ -141,13 +141,27 @@ def test_une_tendance_tue_le_range_meme_si_le_haut_se_decale():
     assert rng.mort is not None and rng.sens_mort == "haut"
 
 
-def test_seuil_zone_et_liquidite_avancent_la_touche():
+def test_2e_touche_au_prix_de_la_1re_ou_au_dela():
+    # montée à 116,7 sans atteindre le haut (120,2) : pas de 2e touche, même avec une liquidité à 116
     df = barres(BAISSE + HAUSSE + REPLI + [111, 113, 115, 116.5] + [115, 113, 111, 109])
+    seuil = mr.Seuil(liquidite=mr.Liquidite("4h", 116.0, df.start.iloc[0]))
+    for s_ in (None, seuil):
+        rng = mr.detecter_ranges(df, seuils=(lambda r, s_=s_: {"haut": s_}) if s_ else None, mouvement_min=None)[-1]
+        assert rng.cotes["haut"].touches == 1
+    # au même prix que la 1re : 2e touche
+    df = _avec_bougie(barres(BAISSE + HAUSSE + REPLI + [111, 113, 115, 117, 119]), 119, 119.5, 120.2, 118.8)
+    rng = mr.detecter_ranges(df, mouvement_min=None)[-1]
+    assert rng.cotes["haut"].touches == 2
+
+
+def test_seuil_zone_et_liquidite_avancent_la_3e_touche():
+    # 2e touche au-dessus du haut puis retour au milieu ; montée à 116,7 : 3e touche seulement avec la liquidité
+    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR + [111, 113, 115, 116.5] + [115, 113, 111])
     sans = mr.detecter_ranges(df, mouvement_min=None)[-1]
-    assert sans.cotes["haut"].touches == 1         # 116,7 n'atteint pas le haut (120,2)
+    assert sans.cotes["haut"].touches == 2 and sans.cotes["haut"].alerte is not None
     seuil = mr.Seuil(liquidite=mr.Liquidite("4h", 116.0, df.start.iloc[0]))
     avec = mr.detecter_ranges(df, seuils=lambda r: {"haut": seuil}, mouvement_min=None)[-1]
-    assert avec.cotes["haut"].touches == 2 and avec.cotes["haut"].alerte is not None
+    assert avec.cotes["haut"].touches == 3 and avec.cotes["haut"].complet is not None
 
 
 def test_seuil_du_mauvais_cote_du_milieu_ignore():

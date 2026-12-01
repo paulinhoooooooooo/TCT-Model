@@ -172,3 +172,9 @@ rapport indique où il a été trouvé.
   du Zig Zag de la 2e touche de ce côté (entre la 2e touche et le retour au milieu qui la suit). Une déviation
   plus tard (3e touche, ou côté déjà complet) ne déplace plus rien : la limite -0,3 / 1,3 reste fixe et une
   clôture au-delà tue le range (cas de DOGE : bas jamais décalé, range mort le 10/11/26).
+
+## Changement du 01/12/2026
+
+- **2e touche au même prix que la 1re ou au-delà** (tweet de cycle insider du 23/11) : plus haute ou au même
+  prix en haut, plus basse ou au même prix en bas. Entrer dans la zone d'offre / de demande ou toucher la
+  liquidité ne suffit plus pour la 2e touche ; ça compte toujours pour la 3e.
