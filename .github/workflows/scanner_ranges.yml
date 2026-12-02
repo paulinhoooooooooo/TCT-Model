@@ -1,5 +1,5 @@
 # Scanner des ranges (modèles TCT d'accumulation / distribution), chaque nuit.
-# - S&P 500 + 20 premières cryptos, ranges en D et 4h (règles : docs/REGLES.md).
+# - S&P 500 + 20 premières cryptos, ranges en D (règles : docs/REGLES.md).
 # - Notification ntfy seulement pour les modèles « après forte baisse » (vue D) ; rien sinon.
 # - Rapport déposé sur la branche « ranges-rapport » (rapport_ranges.md, ranges.csv, etat_ranges.json) ;
 #   l'état y garde les alertes déjà envoyées, pour ne jamais envoyer deux fois la même.

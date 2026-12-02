@@ -1,7 +1,7 @@
 # Règles du scanner : modèles d'accumulation et de distribution
 
 Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
-stables). Il cherche les ranges en **D et 4h** (le W est retiré depuis le 11/11/2026). Depuis le 18/11/2026, il ne t'envoie sur le téléphone (ntfy)
+stables). Il cherche les ranges en **D** seulement (W retiré le 11/11/2026, 4h retiré le 02/12/2026 : vue D minimum). Depuis le 18/11/2026, il ne t'envoie sur le téléphone (ntfy)
 que les modèles **après une forte baisse** (voir « Ajouts du 16/11/2026 »). Les autres modèles restent
 dans le rapport, sans notification.
 
@@ -116,7 +116,7 @@ rapport indique où il a été trouvé.
 | Question | Réponse |
 |---|---|
 | Actifs | S&P 500 + top 20 crypto |
-| Unités de temps du range | D et 4h, chacune à part (W retiré le 11/11/2026) |
+| Unités de temps du range | D seulement (W retiré le 11/11/2026, 4h retiré le 02/12/2026) ; les unités plus courtes servent aux zones et à la liquidité |
 | Petits ranges à l'intérieur | Des ranges dans des ranges : chaque jambe du Zig Zag est un range (10/11/2026) |
 | Quels ranges | Toutes les jambes ; le gros mouvement est seulement signalé |
 | Gros mouvement | Au moins 3 fois un mouvement habituel de l'actif |

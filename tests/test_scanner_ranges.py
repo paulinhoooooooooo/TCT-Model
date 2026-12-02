@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
 import modeles_range as mr
 import scanner_ranges as sr
@@ -135,7 +136,17 @@ def test_dates_du_haut_et_du_bas():
     assert sr._quand(df, 0, "D", crypto=False) == "03/11/26"
 
 
-def test_message_ranges_en_cours():
+@pytest.fixture
+def d_et_4h(monkeypatch):
+    """Mise en page des messages sur plusieurs unités de temps (le scanner n'utilise plus que le D)."""
+    monkeypatch.setattr(sr, "UTS", ("D", "4h"))
+
+
+def test_vue_d_minimum():
+    assert sr.UTS == ("D",)
+
+
+def test_message_ranges_en_cours(d_et_4h):
     al = ligne(alerte=MAINTENANT - pd.Timedelta(days=1))
     attente = ligne(actif="AAPL", ut="4h", touches=2, arme=False)
     titre, corps = sr.message_ranges_en_cours([al, attente, ligne(actif="MSFT", vivant=False)], MAINTENANT)
@@ -150,7 +161,7 @@ def test_cadre_accepte_les_prix_en_texte_de_binance():
     assert (df["high"].iloc[0], df["low"].iloc[0], df["close"].iloc[0]) == (131.83, 128.35, 130.54)
 
 
-def test_liste_des_modeles_en_cours_avec_nom_et_nouveaux():
+def test_liste_des_modeles_en_cours_avec_nom_et_nouveaux(d_et_4h):
     vue_hier = ligne(alerte=MAINTENANT - pd.Timedelta(days=1), sens="bas")
     nouveau = dict(ligne(actif="BSX", ut="4h", alerte=MAINTENANT - pd.Timedelta(days=2), sens="bas"),
                    nom="Boston Scientific")
@@ -168,7 +179,7 @@ def test_liste_des_modeles_en_cours_avec_nom_et_nouveaux():
     assert "modèle complet à la 3e touche" in corps_d and "3e touche" not in corps_4h   # légende en tête
 
 
-def test_liste_longue_decoupee_par_unite_de_temps_d_en_haut():
+def test_liste_longue_decoupee_par_unite_de_temps_d_en_haut(d_et_4h):
     modeles = ([dict(ligne(actif=f"X{i}", ut="D"), nom="Société") for i in range(120)]
                + [dict(ligne(actif=f"Y{i}", ut="4h"), nom="Société") for i in range(60)])
     msgs = sr.messages_modeles(modeles, MAINTENANT, lien="https://exemple/rapport")
@@ -229,7 +240,7 @@ def test_alerte_apres_forte_baisse():
     assert sr.message_forte_baisse(fortes, set(etat["liste_forte_baisse"]))[0].endswith("(dont 0 🆕)")
 
 
-def test_ligne_avec_le_range_du_zig_zag_et_la_2e_touche():
+def test_ligne_avec_le_range_du_zig_zag_et_la_2e_touche(d_et_4h):
     # TSLA en 4h : range formé par la jambe 15/07 → 29/07, haut étendu le 02/11 à la 2e touche
     ln = dict(ligne(actif="TSLA", ut="4h", alerte=MAINTENANT), nom="Tesla", type_range="",
               range_premier="haut", range_haut_prix=406.59, range_bas_prix=297.38,
