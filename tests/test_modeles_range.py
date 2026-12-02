@@ -181,45 +181,44 @@ def source(series: dict):
     return barres_ut
 
 
-def test_zone_offre_bougie_verte_avec_grande_meche():
-    jour = barres([100, 102, 104, 106])
-    jour.loc[3, ["open", "close", "high", "low"]] = [104, 106, 110, 103.9]   # mèche haute 4 / 6,1
-    t0, t1 = jour.start[3], jour.end[3]
-    z = mr.zone_offre_demande(source({"D": jour}), ["D", "4h"], "haut", t0, t1)
-    assert z.ut == "D" and (z.bas, z.haut) == (106, 110)
+def _bougies(lignes, freq="D", debut="2026-03-20"):
+    """Bougies (open, high, low, close) consécutives."""
+    start = pd.date_range(debut, periods=len(lignes), freq=freq, tz="UTC")
+    pas = start[1] - start[0]
+    o, h, l, c = zip(*lignes)
+    return pd.DataFrame({"start": start, "end": start + pas, "open": o, "high": h, "low": l, "close": c})
 
 
-def test_zone_offre_descend_d_unite_de_temps():
-    jour = barres([100, 102, 104, 106])                                       # mèches de 0,2 : trop petites
-    t0, t1 = jour.start[3], jour.end[3]
-    h4 = barres([104.5, 105, 105.5, 106, 105.8, 106], debut=t0.strftime("%Y-%m-%d"), freq="4h")
-    h4.loc[3, ["open", "close", "high", "low"]] = [105.5, 105.8, 106.2, 105.4]  # mèche 0,4 / 0,8 = 50 %
-    z = mr.zone_offre_demande(source({"D": jour, "4h": h4}), ["D", "4h"], "haut", t0, t1)
-    assert z.ut == "4h" and (z.bas, z.haut) == (105.8, 106.2)
+def test_zone_de_demande_fvg_entre_la_bougie_1_et_la_3():
+    # SMCI en D (mars 2026) : bougie 1 = 23/03 (plus bas 19,48, haut 22,14) ; bougie 3 = 25/03 (bas 22,57)
+    # 22,57 > 22,14 : FVG. Zone = toute la bougie 1 : 19,48 - 22,14.
+    jour = _bougies([(22.52, 23.09, 20.35, 20.53), (20.31, 22.14, 19.48, 21.58),
+                     (21.30, 22.56, 20.99, 22.23), (22.63, 24.19, 22.57, 24.05)])
+    z = mr.zone_offre_demande(source({"D": jour}), ["D", "4h"], "bas", jour.start[1], jour.end[1])
+    assert z.ut == "D" and (z.bas, z.haut) == (19.48, 22.14)
 
 
-def test_zone_de_demande_bougie_rouge():
-    jour = barres([106, 104, 102, 100])
-    jour.loc[3, ["open", "close", "high", "low"]] = [102, 100, 102.1, 96]     # mèche basse 4 / 6,1
-    z = mr.zone_offre_demande(source({"D": jour}), ["D"], "bas", jour.start[3], jour.end[3])
-    assert (z.bas, z.haut) == (96, 100)
+def test_zone_sans_fvg_on_descend_d_unite_de_temps():
+    # D : la bougie 3 redescend sous le haut de la bougie 1 (pas de FVG) ; en 1h, FVG après la bougie la plus basse
+    jour = _bougies([(22.0, 22.5, 21.0, 21.2), (21.2, 22.1, 19.5, 21.8), (21.8, 22.6, 21.0, 22.3),
+                     (22.3, 22.9, 21.9, 22.8)])
+    t0, t1 = jour.start[1], jour.end[1]
+    h1 = _bougies([(21.2, 21.3, 20.6, 20.7), (20.31, 21.29, 19.5, 21.29), (21.29, 21.5, 21.2, 21.45),
+                   (21.45, 21.8, 21.4, 21.7), (21.7, 22.1, 21.6, 22.0)], freq="h", debut=t0.strftime("%Y-%m-%d"))
+    z = mr.zone_offre_demande(source({"D": jour, "1h": h1}), ["D", "1h"], "bas", t0, t1)
+    assert z.ut == "1h" and (z.bas, z.haut) == (19.5, 21.29)
 
 
-def test_zone_de_demande_bougie_verte_de_l_extreme():
-    # cas de SMCI (23/03/26, 1h) : la bougie du plus bas est verte, mèche basse 20,31 -> 19,48 (46 %),
-    # clôture 21,29 ; la bougie rouge d'avant est plus haute. Zone : du bas de la mèche à la clôture.
-    h1 = barres([21.0, 20.8, 20.6, 21.29], freq="h")
-    h1.loc[2, ["open", "close", "high", "low"]] = [21.05, 20.56, 21.1, 20.35]    # rouge d'avant (mèche 29 %)
-    h1.loc[3, ["open", "close", "high", "low"]] = [20.31, 21.29, 21.3, 19.48]    # verte de l'extrême
-    z = mr.zone_offre_demande(source({"1h": h1}), ["1h"], "bas", h1.start[3], h1.end[3])
-    assert z.ut == "1h" and (z.bas, z.haut) == (19.48, 21.29)
-
-
-def test_zone_d_offre_bougie_rouge_de_l_extreme():
-    jour = barres([100, 102, 104, 106])
-    jour.loc[3, ["open", "close", "high", "low"]] = [106, 104, 110, 103.9]   # rouge, mèche haute 4 / 6,1
-    z = mr.zone_offre_demande(source({"D": jour}), ["D"], "haut", jour.start[3], jour.end[3])
+def test_zone_d_offre_fvg():
+    # bougie 1 = la plus haute (110 - 104) ; bougie 3 : haut 103 < 104 : FVG ; zone 104 - 110
+    jour = _bougies([(100, 104, 99, 103), (103, 110, 104, 106), (106, 106.5, 102, 102.5), (102.5, 103, 98, 99)])
+    z = mr.zone_offre_demande(source({"D": jour}), ["D"], "haut", jour.start[1], jour.end[1])
     assert (z.bas, z.haut) == (104, 110)
+
+
+def test_pas_de_fvg_pas_de_zone():
+    jour = _bougies([(100, 104, 99, 103), (103, 110, 104, 106), (106, 107, 103.5, 104), (104, 105, 103, 104.5)])
+    assert mr.zone_offre_demande(source({"D": jour}), ["D"], "haut", jour.start[1], jour.end[1]) is None
 
 
 def test_liquidite_premier_sommet_intermediaire():

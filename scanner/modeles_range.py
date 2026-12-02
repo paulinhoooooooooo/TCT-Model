@@ -581,40 +581,27 @@ def _position_extreme(df: pd.DataFrame, debut: pd.Timestamp, fin: pd.Timestamp, 
 
 
 def zone_offre_demande(barres: SourceBarres, cascade: list[str], cote: str, debut: pd.Timestamp,
-                       fin: pd.Timestamp, meche_min: float = MECHE_MIN, marge: pd.Timedelta = pd.Timedelta(days=10)
-                       ) -> Optional[Zone]:
+                       fin: pd.Timestamp, meche_min: float = MECHE_MIN,
+                       apres: pd.Timedelta = pd.Timedelta(days=6)) -> Optional[Zone]:
     """Zone d'offre (cote="haut") ou de demande (cote="bas") de la touche située dans la bougie
-    [debut, fin) de l'unité de temps du range ; on descend d'unité de temps tant qu'on ne trouve pas."""
+    [debut, fin) de l'unité de temps du range (règle du 02/12/2026) :
+      * bougie 1 = la bougie de l'extrême (la plus basse pour une demande, la plus haute pour une offre) ;
+      * il faut un FVG entre la bougie 1 et la bougie 3 (la 2e après) : bas de la 3 au-dessus du haut de
+        la 1 (demande), haut de la 3 sous le bas de la 1 (offre) ;
+      * la zone est toute la bougie 1, d'une extrémité à l'autre (du bas au haut).
+    Sans FVG, on descend d'unité de temps. `meche_min` n'est plus utilisé (ancienne règle des 40 %)."""
     for ut in cascade:
-        df = barres(ut, debut - marge, fin)
+        df = barres(ut, debut, fin + apres)          # la bougie 1 et les deux suivantes
         if df is None or df.empty:
             continue
         df = df.reset_index(drop=True)
         k = _position_extreme(df, debut, fin, cote)
-        if k is None:
+        if k is None or k + 2 >= len(df):
             continue
-        for p in (k, k - 1):                      # la bougie de l'extrême, ou celle juste avant
-            if p < 0:
-                break
-            o, hh, ll, cc = (float(df.at[p, x]) for x in ("open", "high", "low", "close"))
-            taille = hh - ll
-            if p == k and not ((cote == "haut" and cc > o) or (cote == "bas" and cc < o)):
-                # bougie de l'extrême de l'autre couleur (02/12/2026, cas de SMCI) : elle forme la zone si sa
-                # mèche fait au moins 40 % ; la zone va du bout de la mèche à la clôture (mèche + corps)
-                meche = hh - max(o, cc) if cote == "haut" else min(o, cc) - ll
-                if taille > 0 and meche / taille >= meche_min:
-                    if cote == "haut":
-                        return Zone(ut, bas=cc, haut=hh, debut=df.at[p, "start"])
-                    return Zone(ut, bas=ll, haut=cc, debut=df.at[p, "start"])
-                continue                           # sinon : la bougie juste avant, comme avant
-            if cote == "haut" and cc > o:          # dernière bougie verte avant la baisse
-                if taille > 0 and (hh - cc) / taille >= meche_min:
-                    return Zone(ut, bas=cc, haut=hh, debut=df.at[p, "start"])
-                break
-            if cote == "bas" and cc < o:           # dernière bougie rouge avant la hausse
-                if taille > 0 and (cc - ll) / taille >= meche_min:
-                    return Zone(ut, bas=ll, haut=cc, debut=df.at[p, "start"])
-                break
+        h1, l1 = float(df.at[k, "high"]), float(df.at[k, "low"])
+        h3, l3 = float(df.at[k + 2, "high"]), float(df.at[k + 2, "low"])
+        if (cote == "bas" and l3 > h1) or (cote == "haut" and h3 < l1):
+            return Zone(ut, bas=l1, haut=h1, debut=df.at[k, "start"])
     return None
 
 

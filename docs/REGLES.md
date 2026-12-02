@@ -87,14 +87,13 @@ Un pivot n'est utilisé qu'à partir de la bougie qui l'a validé, comme sur le 
 On cherche la zone de la 1re touche en partant de l'unité de temps du range, puis en descendant
 (D → 4h → 1h → 30 min → 15 min → 5 min). On ne descend que si on ne trouve pas.
 
-- **Distribution** : on prend la bougie verte de l'extrême, ou à défaut la bougie verte juste avant.
-  Elle doit avoir une mèche haute d'au moins **40 %** de sa hauteur. La zone va du haut de la mèche
-  à la clôture.
-- **Accumulation** : on prend la bougie rouge de l'extrême, ou à défaut la bougie rouge juste avant.
-  Elle doit avoir une mèche basse d'au moins 40 %. La zone va du bas de la mèche à la clôture.
-- **Bougie de l'extrême de l'autre couleur** (02/12/2026, cas de SMCI) : elle forme quand même la zone si
-  sa mèche fait au moins 40 % de sa hauteur. La zone va du bout de la mèche à la clôture (mèche + corps).
-  Exemple : SMCI le 23/03/26 en 1h, bougie verte du plus bas : zone 19,48 – 21,29. Sinon, bougie juste avant.
+- **Règle du 02/12/2026 (FVG)** : la bougie 1 est la bougie de l'extrême (la plus basse pour une demande,
+  la plus haute pour une offre). Il faut un **FVG entre la bougie 1 et la bougie 3** (la 2e après) : le bas
+  de la 3 au-dessus du haut de la 1 (demande), ou le haut de la 3 sous le bas de la 1 (offre).
+- La zone est **toute la bougie 1**, de son bas à son haut. Sans FVG, on descend d'unité de temps ; sans
+  FVG nulle part, pas de zone (la touche se mesure alors à la liquidité ou à l'extrême).
+- Exemple : SMCI, 2e touche du 23/03/26. En D : bougie 1 = 23/03 (19,48 – 22,14), bougie 3 = 25/03 (bas
+  22,57) : FVG, zone 19,48 – 22,14. (Ancienne règle, remplacée : mèche d'au moins 40 %.)
 
 ### 6. Zone et liquidité suivent le haut (ou le bas) du range
 - Elles appartiennent toujours à l'extrême du range : en haut pour une distribution, en bas pour une
