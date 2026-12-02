@@ -205,6 +205,23 @@ def test_zone_de_demande_bougie_rouge():
     assert (z.bas, z.haut) == (96, 100)
 
 
+def test_zone_de_demande_bougie_verte_de_l_extreme():
+    # cas de SMCI (23/03/26, 1h) : la bougie du plus bas est verte, mèche basse 20,31 -> 19,48 (46 %),
+    # clôture 21,29 ; la bougie rouge d'avant est plus haute. Zone : du bas de la mèche à la clôture.
+    h1 = barres([21.0, 20.8, 20.6, 21.29], freq="h")
+    h1.loc[2, ["open", "close", "high", "low"]] = [21.05, 20.56, 21.1, 20.35]    # rouge d'avant (mèche 29 %)
+    h1.loc[3, ["open", "close", "high", "low"]] = [20.31, 21.29, 21.3, 19.48]    # verte de l'extrême
+    z = mr.zone_offre_demande(source({"1h": h1}), ["1h"], "bas", h1.start[3], h1.end[3])
+    assert z.ut == "1h" and (z.bas, z.haut) == (19.48, 21.29)
+
+
+def test_zone_d_offre_bougie_rouge_de_l_extreme():
+    jour = barres([100, 102, 104, 106])
+    jour.loc[3, ["open", "close", "high", "low"]] = [106, 104, 110, 103.9]   # rouge, mèche haute 4 / 6,1
+    z = mr.zone_offre_demande(source({"D": jour}), ["D"], "haut", jour.start[3], jour.end[3])
+    assert (z.bas, z.haut) == (104, 110)
+
+
 def test_liquidite_premier_sommet_intermediaire():
     # 4h : sommet 120 puis creux, rebond à 117 (entre 0 et 0,25 du range 100-120 : >= 115), puis milieu
     h4 = barres([118, 119, 120, 118, 116, 114, 115.5, 117, 115, 113, 111, 109], freq="4h")

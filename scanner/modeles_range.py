@@ -598,6 +598,15 @@ def zone_offre_demande(barres: SourceBarres, cascade: list[str], cote: str, debu
                 break
             o, hh, ll, cc = (float(df.at[p, x]) for x in ("open", "high", "low", "close"))
             taille = hh - ll
+            if p == k and not ((cote == "haut" and cc > o) or (cote == "bas" and cc < o)):
+                # bougie de l'extrême de l'autre couleur (02/12/2026, cas de SMCI) : elle forme la zone si sa
+                # mèche fait au moins 40 % ; la zone va du bout de la mèche à la clôture (mèche + corps)
+                meche = hh - max(o, cc) if cote == "haut" else min(o, cc) - ll
+                if taille > 0 and meche / taille >= meche_min:
+                    if cote == "haut":
+                        return Zone(ut, bas=cc, haut=hh, debut=df.at[p, "start"])
+                    return Zone(ut, bas=ll, haut=cc, debut=df.at[p, "start"])
+                continue                           # sinon : la bougie juste avant, comme avant
             if cote == "haut" and cc > o:          # dernière bougie verte avant la baisse
                 if taille > 0 and (hh - cc) / taille >= meche_min:
                     return Zone(ut, bas=cc, haut=hh, debut=df.at[p, "start"])
