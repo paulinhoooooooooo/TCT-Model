@@ -16,6 +16,11 @@ on:
     - cron: "13 3 * * *"
     - cron: "29 5 * * *"
   workflow_dispatch:
+    inputs:
+      silencieux:
+        description: "Sans notification ni dépôt du rapport (rapport en artefact seulement)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write  # dépôt du rapport sur la branche ranges-rapport
@@ -75,7 +80,8 @@ jobs:
       - name: Scanner
         if: steps.etat.outputs.fait != 'oui'
         run: |
-          args=(--notifier --lien "https://github.com/${GITHUB_REPOSITORY}/blob/ranges-rapport/rapport_ranges.md")
+          args=(--lien "https://github.com/${GITHUB_REPOSITORY}/blob/ranges-rapport/rapport_ranges.md")
+          [ "${{ inputs.silencieux }}" = "true" ] || args+=(--notifier)
           [ -s outputs/ranges_veille/etat_ranges.json ] && args+=(--etat outputs/ranges_veille/etat_ranges.json)
           python scanner/scanner_ranges.py "${args[@]}" 2>&1 | tee outputs/scanner_ranges.log
           exit "${PIPESTATUS[0]}"
@@ -85,9 +91,19 @@ jobs:
         run: |
           [ -s outputs/ranges/rapport_ranges.md ] && cat outputs/ranges/rapport_ranges.md >> "$GITHUB_STEP_SUMMARY" || true
 
+      - name: Rapport en artefact
+        if: always() && steps.etat.outputs.fait != 'oui'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-ranges
+          path: outputs/ranges/
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Déposer le rapport sur la branche ranges-rapport
         # Même si trop d'actifs ont échoué : les alertes envoyées doivent être mémorisées.
-        if: always() && steps.etat.outputs.fait != 'oui'
+        # Lancement silencieux : rien n'est déposé (le rapport de la nuit et son état restent en place).
+        if: always() && steps.etat.outputs.fait != 'oui' && inputs.silencieux != true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
