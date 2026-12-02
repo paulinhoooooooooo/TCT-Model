@@ -41,7 +41,7 @@ def lire_lignes(chemin: str) -> list[dict]:
 
 def messages_en_memoire(topic: str) -> list[dict]:
     """Messages gardés par ntfy.sh sur le sujet depuis 12 h (ntfy.sh ne garde rien au-delà)."""
-    with urllib.request.urlopen(f"{notifier.SERVER}/{topic}/json?poll=1&since=12h", timeout=30) as r:
+    with urllib.request.urlopen(f"{notifier.SERVER}/{topic}/json?poll=1&since=all", timeout=30) as r:
         lignes = r.read().decode("utf-8").splitlines()
     return [m for m in (json.loads(x) for x in lignes if x.strip()) if m.get("event") == "message"]
 
