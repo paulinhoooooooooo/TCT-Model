@@ -1,0 +1,36 @@
+# Renvoie, à la demande, la notification « après forte baisse » du dernier rapport (branche
+# ranges-rapport), puis liste les messages que ntfy.sh garde sur le sujet (12 dernières heures).
+# Sert à vérifier que les notifications arrivent bien sur le téléphone.
+name: Ranges — renvoyer la notification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  renvoi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Dépendances
+        run: pip install -q -r requirements.txt
+
+      - name: Renvoyer
+        run: |
+          git fetch -q --depth 1 origin ranges-rapport
+          git show FETCH_HEAD:ranges.csv > ranges.csv
+          python scanner/renvoyer_notification.py --csv ranges.csv \
+            --lien "https://github.com/${GITHUB_REPOSITORY}/blob/ranges-rapport/rapport_ranges.md"

@@ -1083,7 +1083,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         for k, (titre, texte) in enumerate(a_envoyer):
             if k:
                 time.sleep(5)                      # plusieurs messages : ne pas déclencher le quota de ntfy
-            envoye = notifier.send(titre, texte, click=args.lien) and envoye
+            ok = notifier.send(titre, texte, click=args.lien)
+            print(f"Notification ntfy : « {titre} » ({len(texte.encode())} octets) : {'acceptée' if ok else 'ÉCHEC'}",
+                  flush=True)
+            envoye = ok and envoye
     # La liste n'est retenue comme « liste d'hier » que si elle a bien été envoyée
     liste = [cle_range(ln) for ln in modeles] if envoye else None
     liste_fb = [cle_range(ln) for ln in fortes] if envoye else None
