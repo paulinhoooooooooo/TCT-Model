@@ -398,5 +398,9 @@ def test_creux_apres_une_forte_baisse_et_jambe_nette():
     assert h0.prix == 100 and sommet.barre == 30 and baisse == pytest.approx(0.45)
     assert mr.creux_apres_forte_baisse(piv, c, baisse_min=0.5) == {}                    # baisse trop faible
     assert mr.creux_apres_forte_baisse(piv, c, bos=True) == {}                          # pas de clôture > 78
+    # depuis le 09/12/2026 : une baisse de 22 % compte (seuil 20 %, au lieu de 30 %)
+    piv22 = [P(0, 100, "haut"), P(5, 85, "bas"), P(10, 92, "haut"), P(15, 78, "bas"), P(20, 88, "haut")]
+    assert mr.BAISSE_FORTE == 0.20 and list(mr.creux_apres_forte_baisse(piv22, np.full(25, 80.0))) == [15]
+    assert mr.creux_apres_forte_baisse(piv22, np.full(25, 80.0), baisse_min=0.30) == {}
     c[28] = 79
     assert list(mr.creux_apres_forte_baisse(piv, c, bos=True)) == [25]                  # BOS pendant la jambe

@@ -160,7 +160,7 @@ rapport indique où il a été trouvé.
   mèche en déviation ne déplace rien, et la limite -0,3 / 1,3 reste celle du range (cas de BTC en mars 2026 :
   le range meurt sur la clôture du 16/03/26).
 - **Alerte « après forte baisse »** (notification à part, en haut du téléphone), vue D :
-  - une baisse d'au moins 30 % avec des sommets et des creux de plus en plus bas sur le Zig Zag ;
+  - une baisse d'au moins 20 % (30 % jusqu'au 09/12/2026) avec des sommets et des creux de plus en plus bas sur le Zig Zag ;
   - le range est la jambe nette qui part du plus bas (du plus bas au sommet suivant), sans BOS obligatoire ;
   - 2 touches d'un côté suivies d'un retour au 0,5, 3e touche pas encore faite ;
   - cryptos : accumulation et distribution ; actions : accumulation seulement ; 🆕 pour les nouveaux.
@@ -201,3 +201,5 @@ rapport indique où il a été trouvé.
     35–48 %, 2/5, moins 1 pour le 1/3 dépassé : **1/5**.
   - Dans la notification « après forte baisse », les meilleures notes sont en haut. Colonnes de `ranges.csv` :
     `*_cible_3e`, `*_bougies_restantes`, `*_volatilite`, `*_chance_3e`, `*_note`.
+- **Forte baisse à partir de 20 %** (au lieu de 30 %) : du plus haut au plus bas de la baisse, sommets et
+  creux de plus en plus bas sur le Zig Zag.

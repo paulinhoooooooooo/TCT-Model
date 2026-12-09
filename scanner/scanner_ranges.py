@@ -1032,7 +1032,7 @@ def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien:
                       f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)} · "
                       f"retour au 0,5 le {_date(ln.get(f'{cote}_alerte_ts'))[:6]}{_date(ln.get(f'{cote}_alerte_ts'))[8:]} · "
                       f"baisse −{round(100 * ln['forte_baisse'])} %{_note_txt(ln, cote)}")
-    pied = ("Après une baisse d'au moins 30 % : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). "
+    pied = (f"Après une baisse d'au moins {round(100 * mr.BAISSE_FORTE)} % : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). "
             "Note /5 : chance d'aller chercher la 3e touche dans le temps qui reste (−1 si le 1/3 est dépassé), "
             "meilleures notes en haut.")
     if lien:
