@@ -267,3 +267,29 @@ def test_barre_du_point_extreme_de_la_2e_touche():
 
 def test_nom_des_actifs():
     assert sr.nom("BSX") == "Boston Scientific" and sr.nom("AAVE/USDT") == "Aave"
+
+
+def test_note_sur_5_de_la_3e_touche():
+    # KEYS au 09/12/2026 : 1re touche en bas le 05/11, 2e le 25/11 (14 bougies), 8 bougies d'attente,
+    # cours 295,17, 3e touche à 269,75 (haut de la zone de demande), volatilité 4 % par bougie
+    chance = sr.chance_d_atteindre(295.17, 269.75, "bas", 0.0405, 14 - 8)
+    assert 0.3 < chance < 0.4
+    assert sr.note_sur_5(chance, 14, 8) == 1            # 2/5, moins 1 : le 1/3 ne peut plus être respecté
+    assert sr.note_sur_5(chance, 14, 5) == 2            # la 3e touche peut encore arriver dans le 1/3
+    assert sr.chance_d_atteindre(260, 269.75, "bas", 0.04, 3) == 1.0       # déjà atteinte
+    assert sr.chance_d_atteindre(295.17, 269.75, "bas", 0.04, 0) == 0.0    # plus de temps
+    assert sr.chance_d_atteindre(10, 12, "haut", 0.05, 30) > sr.chance_d_atteindre(10, 12, "haut", 0.05, 5)
+    assert sr.note_sur_5(0.99, 14, 2) == 5 and sr.note_sur_5(0.0, 14, 12) == 0
+    assert np.isnan(sr.note_sur_5(np.nan, 14, 8))
+
+
+def test_note_dans_la_notification_meilleures_notes_en_haut():
+    def modele(actif, note):
+        return dict(ligne(actif=actif, alerte=MAINTENANT, sens="bas"), forte_baisse=0.35, bas_note=note)
+    fortes = sr.modeles_forte_baisse(sr.modeles_en_cours([modele("KEYS", 1.0), modele("LITE", 4.0)]))
+    titre, corps = sr.message_forte_baisse(fortes, veille=set())
+    lignes = corps.split("\n")
+    assert lignes[0].startswith("🆕 LITE") and lignes[0].endswith("baisse −35 % · note 4/5")
+    assert lignes[1].startswith("🆕 KEYS") and lignes[1].endswith("note 1/5")
+    assert "| 1/5 |" in sr.ligne_tableau(modele("KEYS", 1.0), "bas")
+    assert "| — |" in sr.ligne_tableau(ligne(alerte=MAINTENANT, sens="bas"), "bas")

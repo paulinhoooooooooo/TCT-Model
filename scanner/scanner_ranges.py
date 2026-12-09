@@ -531,6 +531,40 @@ def troisieme_trop_tard(b1: Optional[int], b2: Optional[int], derniere: int) -> 
     return derniere - b2 > b2 - b1
 
 
+VOLATILITE_BOUGIES = 20    # bougies pour la volatilité habituelle (écart-type des variations de clôture)
+
+
+def volatilite(df: pd.DataFrame, n: int = VOLATILITE_BOUGIES) -> float:
+    """Variation habituelle d'une bougie à l'autre : écart-type des variations de clôture (en log) des
+    `n` dernières bougies (0,03 = 3 % par bougie)."""
+    r = np.log(df["close"].astype(float)).diff().iloc[-n:].dropna()
+    return float(r.std()) if len(r) >= 5 else np.nan
+
+
+def chance_d_atteindre(cours: float, cible: float, cote: str, vol: float, bougies: float) -> float:
+    """Chance que le prix touche `cible` dans les `bougies` à venir s'il bouge au hasard avec sa
+    volatilité habituelle (principe de réflexion d'une marche au hasard : 2 × (1 − Φ(d / (σ √n))))."""
+    if any(isinstance(x, float) and math.isnan(x) for x in (cours, cible, vol, bougies)):
+        return np.nan
+    if (cote == "bas" and cours <= cible) or (cote == "haut" and cours >= cible):
+        return 1.0
+    if bougies <= 0 or not (cours > 0 and cible > 0 and vol > 0):
+        return 0.0
+    return float(math.erfc(abs(math.log(cible / cours)) / (vol * math.sqrt(bougies)) / math.sqrt(2)))
+
+
+def note_sur_5(chance: float, ecart: float, attente: float) -> float:
+    """Note du modèle (01/12/2026 → 09/12/2026) : la chance d'aller chercher la 3e touche dans le temps
+    qui reste (jusqu'à l'écart 1re → 2e touche), sur 5 ; un point de moins quand la 3e touche ne peut
+    plus arriver dans le 1/3 (la prochaine bougie est déjà au-delà de la moitié de l'écart 1re → 2e)."""
+    if any(isinstance(x, float) and math.isnan(x) for x in (chance, ecart, attente)):
+        return np.nan
+    note = math.floor(5 * chance + 0.5)
+    if attente + 1 > ecart / 2:
+        note -= 1
+    return float(max(0, min(5, note)))
+
+
 def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     """Une ligne du rapport pour un range."""
     niv = mr.niveaux(rng.haut, rng.bas)
@@ -565,6 +599,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         "mouvement_pct": mv.pourcent if mv else np.nan,
         "mouvement_fois": mv.fois if mv else np.nan,
     })
+    vol = volatilite(df)
     for cote in mr.COTES:
         s: mr.Cote = rng.cotes[cote]
         seuil = s.seuil or mr.Seuil()
@@ -575,6 +610,16 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_ecart_touches_12"] = b2 - b1 if b1 is not None and b2 is not None else np.nan  # bougies
         ligne[f"{cote}_attente_3e"] = len(df) - 1 - b2 if b2 is not None else np.nan                    # bougies
         ligne[f"{cote}_trop_tard"] = s.touches == 2 and troisieme_trop_tard(b1, b2, len(df) - 1)
+        # note sur 5 : seulement pour un côté qui attend sa 3e touche
+        e, a = ligne[f"{cote}_ecart_touches_12"], ligne[f"{cote}_attente_3e"]
+        attend = s.touches == 2 and b1 is not None and b2 is not None
+        cible = seuil.prix(cote, rng.haut if cote == "haut" else rng.bas, niv["0.5"]) if attend else np.nan
+        chance = chance_d_atteindre(dernier, cible, cote, vol, e - a) if attend else np.nan
+        ligne[f"{cote}_cible_3e"] = cible
+        ligne[f"{cote}_bougies_restantes"] = e - a if attend else np.nan
+        ligne[f"{cote}_volatilite"] = vol
+        ligne[f"{cote}_chance_3e"] = chance
+        ligne[f"{cote}_note"] = note_sur_5(chance, e, a) if attend else np.nan
         b3 = barre_extreme_apres(df["high"].values, df["low"].values, s.complet, (rng.haut + rng.bas) / 2, cote)
         ligne[f"{cote}_complet_le"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         ligne[f"{cote}_retour_milieu"] = s.arme
@@ -719,6 +764,21 @@ def _etendu(ln: dict, cote: str) -> str:
     return " (étendu)" if abs(ln[cote] - p0) > 1e-9 * abs(p0) else ""
 
 
+def _note(ln: dict, cote: Optional[str]) -> float:
+    """Note sur 5 du côté qui attend sa 3e touche (NaN si pas de note)."""
+    v = ln.get(f"{cote}_note", np.nan) if cote else np.nan
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return np.nan
+
+
+def _note_txt(ln: dict, cote: Optional[str], prefixe: str = " · ") -> str:
+    """« · note 2/5 »."""
+    n = _note(ln, cote)
+    return "" if math.isnan(n) else f"{prefixe}note {int(n)}/5"
+
+
 def modele_du_range(ln: dict) -> str:
     """Distribution si le haut a plus de touches que le bas, accumulation dans le cas inverse."""
     th, tb = ln["haut_touches"], ln["bas_touches"]
@@ -731,16 +791,17 @@ def ligne_tableau(ln: dict, cote: str) -> str:
     pos_txt = f"{pos:.2f}".replace(".", ",") if not math.isnan(pos) else ""
     t2 = ln.get(f"{cote}_touche2_date")
     touches = f"{ln[f'{cote}_touches']}" + (f" (2e le {t2})" if isinstance(t2, str) and t2 else "")
-    return (f"| {icone} **{ln['actif']}** ({ln.get('nom') or nom(ln['actif'])}) | {ln['ut']} · {_type(ln)} | {mr.MODELE[cote]} | {touches} | "
+    note = _note_txt(ln, cote, prefixe="").removeprefix("note ") or "—"
+    return (f"| {icone} **{ln['actif']}** ({ln.get('nom') or nom(ln['actif'])}) | {ln['ut']} · {_type(ln)} | {mr.MODELE[cote]} | {touches} | {note} | "
             f"{_date(ln.get(f'{cote}_alerte_ts')) or '—'} | {_p(ln['haut'])}{_etendu(ln, 'haut')} | {_p(ln['milieu'])} | "
             f"{_p(ln['bas'])}{_etendu(ln, 'bas')} | "
             f"{_p(ln['ext_haut'])} / {_p(ln['ext_bas'])} | {_zone_txt(ln, cote)} | {_p(ln['cours'])} ({pos_txt}) | "
             f"{_mouvement_txt(ln) or '—'} | {_range_txt(ln).removeprefix('range : ')} |")
 
 
-ENTETE = ("| Actif | UT | Modèle | Touches | Alerte | Haut (0) | Milieu (0,5) | Bas (1) | -0,3 / 1,3 | "
+ENTETE = ("| Actif | UT | Modèle | Touches | Note | Alerte | Haut (0) | Milieu (0,5) | Bas (1) | -0,3 / 1,3 | "
           "Zone · liquidité | Cours (position) | Gros mouvement avant | Range (points du Zig Zag) |\n"
-          "|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 
 
 def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp, n_actifs: int,
@@ -798,6 +859,10 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
             "- **Haut (0), Milieu (0,5), Bas (1)** : niveaux du retracement de Fibonacci du range, après "
             "décalage éventuel du haut ou du bas. **-0,3 / 1,3** : une clôture au-delà tue le range.",
             "- **Position** : où est le dernier cours dans le range (0 = au haut, 1 = au bas).",
+            "- **Note (sur 5)** : chance que le prix aille chercher la 3e touche (zone, liquidité ou extrême, "
+            "le plus proche du milieu) dans le temps qui reste, vu sa volatilité habituelle ; le temps qui "
+            "reste va jusqu'à l'écart entre la 1re et la 2e touche. Un point de moins quand la 3e touche ne "
+            "peut plus arriver dans le 1/3 (espace temps 2/3 - 1/3).",
             "- **Zone** : zone d'offre (distribution) ou de demande (accumulation) du haut (ou du bas) actuel "
             "du range, recalculée quand il se décale, avec "
             "l'unité de temps où elle a été trouvée. **Liquidité** : premier sommet (ou creux) intermédiaire "
@@ -913,7 +978,7 @@ def messages_modeles(modeles: list[dict], maintenant: pd.Timestamp, veille: Opti
         cote = cote_modele(ln) or ("haut" if ln["haut_touches"] > ln["bas_touches"] else "bas")
         gros = f" · {_type(ln)}" if ln.get("type_range") else ""
         return (f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
-                f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)}{gros}")
+                f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)}{gros}{_note_txt(ln, cote)}")
 
     legende = ("🆕 pas dans la liste d'hier · ranges valides d'au moins 10 % : 2 touches d'un côté suivies "
                "d'un retour au milieu, 1 touche de l'autre · modèle complet à la 3e touche")
@@ -956,14 +1021,20 @@ def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien:
         return None
     veille = veille or set()
     lignes = []
-    for ln in sorted(fortes, key=lambda ln: (cle_range(ln) in veille, ln["actif"])):
+    def ordre(ln):
+        n = _note(ln, cote_modele(ln))
+        return (-(n if not math.isnan(n) else -1), cle_range(ln) in veille, ln["actif"])
+
+    for ln in sorted(fortes, key=ordre):
         cote = cote_modele(ln)
         nouveau = "🆕 " if cle_range(ln) not in veille else ""
         lignes.append(f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
                       f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)} · "
                       f"retour au 0,5 le {_date(ln.get(f'{cote}_alerte_ts'))[:6]}{_date(ln.get(f'{cote}_alerte_ts'))[8:]} · "
-                      f"baisse −{round(100 * ln['forte_baisse'])} %")
-    pied = "Après une baisse d'au moins 30 % : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D)."
+                      f"baisse −{round(100 * ln['forte_baisse'])} %{_note_txt(ln, cote)}")
+    pied = ("Après une baisse d'au moins 30 % : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). "
+            "Note /5 : chance d'aller chercher la 3e touche dans le temps qui reste (−1 si le 1/3 est dépassé), "
+            "meilleures notes en haut.")
     if lien:
         pied += f"\nRapport complet : {lien}"
     corps, gardees = "", 0

@@ -184,3 +184,20 @@ rapport indique où il a été trouvé.
   la 2e après la 1re. Un modèle qui attend sa 3e touche est retiré quand l'attente depuis la 2e touche dépasse
   l'écart entre la 1re et la 2e (au-delà de 1/2 - 1/2). Comptage en bougies, de point extrême à point extrême
   (colonnes `*_ecart_touches_12`, `*_attente_3e`, `*_trop_tard` de `ranges.csv`).
+
+## Changement du 09/12/2026
+
+- **Note sur 5 pour chaque modèle qui attend sa 3e touche.** On garde la tolérance de temps (le modèle reste
+  jusqu'à ce que l'attente dépasse l'écart 1re → 2e touche), mais chaque modèle a une note :
+  - **chance d'aller chercher la 3e touche dans le temps qui reste** : le prix à atteindre est celui de la 3e
+    touche (haut de la zone de demande / bas de la zone d'offre, liquidité ou extrême, le plus proche du
+    milieu) ; le temps qui reste va jusqu'à l'écart 1re → 2e touche ; on suppose que le prix bouge au hasard
+    avec sa volatilité habituelle (écart-type des variations de clôture des 20 dernières bougies). Chance
+    × 5, arrondie ;
+  - **un point de moins quand le 1/3 est dépassé** : la 3e touche ne peut plus arriver dans la moitié de
+    l'écart 1re → 2e (espace temps 2/3 - 1/3).
+  - Exemple, KEYS au 09/12/2026 : 1re touche le 05/11, 2e le 25/11 (14 bougies), 8 bougies d'attente, il en
+    reste 6 ; cours 295 au-dessus du 0,5, 3e touche à 270–275, volatilité 4 % par bougie : chance environ
+    35–48 %, 2/5, moins 1 pour le 1/3 dépassé : **1/5**.
+  - Dans la notification « après forte baisse », les meilleures notes sont en haut. Colonnes de `ranges.csv` :
+    `*_cible_3e`, `*_bougies_restantes`, `*_volatilite`, `*_chance_3e`, `*_note`.
