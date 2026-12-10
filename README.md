@@ -1,6 +1,7 @@
 # TCT-Model : scanner des modèles d'accumulation et de distribution
 
-Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
+Chaque nuit, le scanner passe en revue le **S&P 500, les 13 sociétés de l'Euro Stoxx 50 cotées à
+New York** (ASML, SAP, TotalEnergies…, cours Alpaca en dollars) **et les 20 premières cryptos** (hors monnaies
 stables, cours Binance). Chaque jambe du Zig Zag forme un range (des ranges dans des ranges), en
 **D** (4h retiré le 02/12/2026 : vue D minimum). Depuis le 10/12/2026, il n'envoie sur le téléphone (ntfy) que les modèles dont le range est **validé
 par un BOS** (après le bas du range, le prix passe au-dessus du sommet d'avant ce bas, pas forcément au

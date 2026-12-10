@@ -311,3 +311,11 @@ def test_notification_des_modeles_valides_par_un_bos():
     assert "BOS le 02/12/26" in corps.split("\n")[1]
     etat = sr.etat_suivant({}, [], MAINTENANT, [], [], [sr.cle_range(avec)])
     assert etat["liste_bos"] == [sr.cle_range(avec)]
+
+
+def test_euro_stoxx_50_par_ses_cotations_de_new_york():
+    europe = sr.univers_europe_us()
+    assert len(europe) == 13 and {"ASML", "SAP", "TTE", "SNY", "DB"} <= set(europe)
+    assert all("/" not in s and "." not in s for s in europe)          # symboles Alpaca
+    assert sr.nom("TTE") == "TotalEnergies, Euro Stoxx 50"   # « TTE (TotalEnergies, Euro Stoxx 50) »
+    assert not set(europe) & set(pd.read_csv(sr.SP500_SECOURS)["symbole"])   # pas en double avec le S&P 500

@@ -216,3 +216,9 @@ rapport indique où il a été trouvé.
     de la baisse) ; tous les ranges encore valides (vivants, 3e touche pas faite) sont gardés, même anciens
     (exemple : NOG, bas du 09/04/25, BOS le 10/06/25 au-dessus du sommet du 26/03/25 à 27,80).
   - Colonnes `bos_haussier_le` et `bos_baissier_le` de `ranges.csv`. La note sur 5 reste.
+- **Euro Stoxx 50 ajouté, par ses cotations de New York** (liste `scanner/donnees/euro_stoxx_50_us.csv`,
+  composition de septembre 2026, à revoir chaque septembre) : les 13 sociétés aussi cotées au NYSE ou au
+  Nasdaq (ASML, SAP, TotalEnergies, Sanofi, Santander, BBVA, ING, Ferrari, Eni, Nokia, AB InBev, Argenx,
+  Deutsche Bank). Cours Alpaca en dollars, traités comme les actions US (accumulations seulement) ; le
+  graphique en euros peut un peu différer (change). Les 37 autres n'ont pas de source gratuite fiable
+  (Stooq demande une clé qu'on n'a pas pu obtenir).

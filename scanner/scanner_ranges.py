@@ -3,7 +3,7 @@
 scanner_ranges.py — Scanner des modèles d'accumulation / distribution (ranges du fondateur)
 ==========================================================================================
 
-Chaque nuit, pour le S&P 500 et les 20 premières cryptos, en hebdomadaire (W), journalier (D) et
+Chaque nuit, pour le S&P 500, les sociétés de l'Euro Stoxx 50 cotées à New York et les 20 premières cryptos, en hebdomadaire (W), journalier (D) et
 4 heures (4h) :
   1. trace le Zig Zag « 2 bougies » (zigzag.py) ;
   2. repère le range en cours et le suit (modeles_range.py) : validation au 0,5, décalages, mort ;
@@ -81,6 +81,8 @@ STABLES = {"USDT", "USDC", "USDG", "USDS", "DAI", "USDE", "PYUSD", "FDUSD", "TUS
 CRYPTOS_SECOURS = ["BTC", "ETH", "XRP", "SOL", "HYPE", "DOGE", "LINK", "ADA", "BCH", "UNI", "LTC", "AVAX",
                    "SHIB", "PEPE", "AAVE", "ONDO", "DOT", "SKY", "RENDER", "ARB", "FIL", "POL", "TRUMP"]
 SP500_SECOURS = HERE / "donnees" / "sp500.csv"   # symbole, nom
+# Euro Stoxx 50 : les 13 sociétés aussi cotées à New York (NYSE / Nasdaq), composition de septembre 2026
+EURO_STOXX_50_US = HERE / "donnees" / "euro_stoxx_50_us.csv"   # symbole US, nom, cotation_europe
 NOMS_CRYPTOS = {"BTC": "Bitcoin", "ETH": "Ethereum", "XRP": "XRP", "SOL": "Solana", "HYPE": "Hyperliquid",
                 "DOGE": "Dogecoin", "LINK": "Chainlink", "ADA": "Cardano", "BCH": "Bitcoin Cash", "UNI": "Uniswap",
                 "LTC": "Litecoin", "AVAX": "Avalanche", "SHIB": "Shiba Inu", "PEPE": "Pepe", "AAVE": "Aave",
@@ -129,6 +131,14 @@ def univers_actions(http: Optional[ap.Http] = None) -> list[str]:
     secours = pd.read_csv(SP500_SECOURS)
     NOMS.update(dict(zip(secours["symbole"], secours["nom"])))
     return list(secours["symbole"])
+
+
+def univers_europe_us() -> list[str]:
+    """Sociétés de l'Euro Stoxx 50 aussi cotées à New York : cours Alpaca en dollars, comme le S&P 500
+    (le graphique en euros peut un peu différer, à cause du change). Liste à revoir chaque septembre."""
+    df = pd.read_csv(EURO_STOXX_50_US)
+    NOMS.update({s: f"{n}, Euro Stoxx 50" for s, n in zip(df["symbole"], df["nom"])})
+    return list(df["symbole"])
 
 
 def univers_crypto(http: Optional[ap.Http] = None, n: int = NB_CRYPTOS) -> list[str]:
@@ -829,7 +839,7 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
         "# Ranges — modèles d'accumulation et de distribution",
         "",
         f"_Mis à jour le {maintenant.tz_convert('Europe/Paris').strftime('%d/%m/%Y à %H h %M')} (Paris) — "
-        f"{n_actifs} actifs (S&P 500 + cryptos), ranges en D : un range par jambe du Zig Zag, d'au moins 10 % ; "
+        f"{n_actifs} actifs (S&P 500, Euro Stoxx 50 coté à New York et cryptos), ranges en D : un range par jambe du Zig Zag, d'au moins 10 % ; "
         f"gros mouvement (au moins 3 fois un mouvement habituel) signalé. Actions Alpaca ajustées des "
         f"dividendes, séance de New York ; cryptos Binance (paires USDT) ; seules les bougies terminées comptent._",
         "",
@@ -1139,14 +1149,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     maintenant = pd.Timestamp.now(tz="UTC").floor("min")
+    europe_us = univers_europe_us()
     if args.symboles:
         demandes = [s.strip().upper() for s in args.symboles.split(",") if s.strip()]
         actions = [s for s in demandes if "/" not in s]
         cryptos = [s for s in demandes if "/" in s]
     else:
         actions = univers_actions()
+        actions += [s for s in europe_us if s not in actions]
         cryptos = univers_crypto(n=args.cryptos)
-    print(f"Univers : {len(actions)} actions, {len(cryptos)} cryptos ({', '.join(cryptos)})", flush=True)
+    n_europe = sum(s in europe_us for s in actions)
+    print(f"Univers : {len(actions)} actions (dont {n_europe} de l'Euro Stoxx 50 cotées à New York), "
+          f"{len(cryptos)} cryptos ({', '.join(cryptos)})", flush=True)
 
     actifs = charger_actifs(actions, cryptos, maintenant)
     lignes: list[dict] = []
