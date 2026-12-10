@@ -1,11 +1,10 @@
 # Scanner des ranges (modèles TCT d'accumulation / distribution), chaque nuit.
-# - S&P 500, Euro Stoxx 50 (cours Stooq) + 20 premières cryptos, ranges en D (règles : docs/REGLES.md).
+# - S&P 500 + 20 premières cryptos, ranges en D (règles : docs/REGLES.md).
 # - Notification ntfy seulement pour les modèles « après forte baisse » (vue D) ; rien sinon.
 # - Rapport déposé sur la branche « ranges-rapport » (rapport_ranges.md, ranges.csv, etat_ranges.json) ;
 #   l'état y garde les alertes déjà envoyées, pour ne jamais envoyer deux fois la même.
 # Secrets à créer dans GitHub (Settings → Secrets and variables → Actions) :
 #   ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY (compte d'essai Alpaca), NTFY_TOPIC (sujet ntfy secret)
-#   STOOQ_APIKEY (clé gratuite Stooq, pour l'Euro Stoxx 50 ; facultatif)
 name: Ranges — scanner de nuit
 
 on:
@@ -38,7 +37,6 @@ jobs:
       ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
       ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-      STOOQ_APIKEY: ${{ secrets.STOOQ_APIKEY }}   # Euro Stoxx 50 (facultatif : sans clé, ignoré)
     steps:
       - uses: actions/checkout@v4
         with:

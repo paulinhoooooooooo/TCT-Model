@@ -1,8 +1,7 @@
 # TCT-Model : scanner des modèles d'accumulation et de distribution
 
-Chaque nuit, le scanner passe en revue le **S&P 500, l'Euro Stoxx 50 et les 20 premières cryptos**
-(hors monnaies stables, cours Binance ; Euro Stoxx 50 : cours D de Stooq, avec une clé gratuite en secret
-GitHub `STOOQ_APIKEY`). Chaque jambe du Zig Zag forme un range (des ranges dans des ranges), en
+Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
+stables, cours Binance). Chaque jambe du Zig Zag forme un range (des ranges dans des ranges), en
 **D** (4h retiré le 02/12/2026 : vue D minimum). Depuis le 10/12/2026, il n'envoie sur le téléphone (ntfy) que les modèles dont le range est **validé
 par un BOS** (après le bas du range, le prix passe au-dessus du sommet d'avant ce bas, pas forcément au
 premier point en haut ; l'inverse pour une distribution) : **2 touches d'un côté suivies d'un retour au 0,5, 3e touche attendue** (accumulations
