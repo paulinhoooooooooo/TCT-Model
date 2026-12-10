@@ -88,6 +88,10 @@ NOMS_CRYPTOS = {"BTC": "Bitcoin", "ETH": "Ethereum", "XRP": "XRP", "SOL": "Solan
                 "FIL": "Filecoin", "POL": "Polygon", "TRUMP": "Official Trump", "BNB": "BNB", "TRX": "TRON",
                 "XLM": "Stellar", "SUI": "Sui", "TON": "Toncoin", "HBAR": "Hedera", "NEAR": "NEAR Protocol"}
 NOMS: dict[str, str] = {}      # symbole -> nom de la société ou de la crypto
+EURO_STOXX_50 = Path(__file__).resolve().parent / "euro_stoxx_50.csv"   # composition de septembre 2026
+SYMBOLES_STOOQ: dict[str, str] = {}   # ADS.DE -> ads.de
+STOOQ = "https://stooq.com/q/d/l/"
+PARIS = "Europe/Paris"
 
 
 def nom(symbole: str) -> str:
@@ -129,6 +133,15 @@ def univers_actions(http: Optional[ap.Http] = None) -> list[str]:
     secours = pd.read_csv(SP500_SECOURS)
     NOMS.update(dict(zip(secours["symbole"], secours["nom"])))
     return list(secours["symbole"])
+
+
+def univers_europe() -> list[str]:
+    """Euro Stoxx 50 (10/12/2026) : liste rangée dans le dépôt (composition revue chaque septembre par STOXX,
+    à mettre à jour à ce moment-là), avec le symbole Stooq de chaque action."""
+    df = pd.read_csv(EURO_STOXX_50)
+    NOMS.update(dict(zip(df["symbole"], df["nom"])))
+    SYMBOLES_STOOQ.update(dict(zip(df["symbole"], df["stooq"])))
+    return list(df["symbole"])
 
 
 def univers_crypto(http: Optional[ap.Http] = None, n: int = NB_CRYPTOS) -> list[str]:
@@ -269,6 +282,20 @@ def journalier_actions(rows: list[dict]) -> pd.DataFrame:
     return df[["start", "end", "open", "high", "low", "close"]]
 
 
+def journalier_stooq(texte: str) -> pd.DataFrame:
+    """CSV journalier de Stooq (Date, Open, High, Low, Close, Volume) -> [start, end, open, high, low, close] :
+    séance 9 h - 17 h 30 (Paris), comme les bourses de l'Euro Stoxx 50."""
+    df = pd.read_csv(io.StringIO(texte))
+    jour = pd.to_datetime(df["Date"]).dt.tz_localize(PARIS)
+    out = pd.DataFrame({"start": (jour + pd.Timedelta(hours=9)).dt.tz_convert("UTC"),
+                        "end": (jour + pd.Timedelta(hours=17, minutes=30)).dt.tz_convert("UTC"),
+                        "open": pd.to_numeric(df["Open"], errors="coerce"),
+                        "high": pd.to_numeric(df["High"], errors="coerce"),
+                        "low": pd.to_numeric(df["Low"], errors="coerce"),
+                        "close": pd.to_numeric(df["Close"], errors="coerce")})
+    return out.dropna().sort_values("start").reset_index(drop=True)
+
+
 def seance_actions(df: pd.DataFrame) -> pd.DataFrame:
     """Garde les barres intraday de la séance régulière (9 h 30 - 16 h, New York)."""
     if df.empty:
@@ -340,6 +367,7 @@ class Actif:
     _cinq: list = field(default_factory=list)   # [(ut, debut, fin, DataFrame)] déjà téléchargés
     _series: dict = field(default_factory=dict)
     telechargements: int = 0
+    europe: bool = False                    # Euro Stoxx 50 (Stooq) : bougies D seulement, pas d'intraday
 
     def serie(self, ut: str) -> pd.DataFrame:
         """Série complète (bougies terminées) d'une unité de temps : W, D ou 4h (le scanner n'utilise plus que D ; 4h et moins servent aux zones)."""
@@ -376,6 +404,8 @@ class Actif:
 
     def barres(self, ut: str, debut: pd.Timestamp, fin: pd.Timestamp) -> pd.DataFrame:
         """Bougies terminées de l'unité de temps `ut` qui commencent dans [debut, fin)."""
+        if self.europe and ut not in ("W", "D"):
+            return pd.DataFrame(columns=["start", "end", "open", "high", "low", "close"])
         if ut in MINUTES and ut != "4h":
             par_jour = 24 * 60 / MINUTES[ut] if self.crypto else (FERMETURE - OUVERTURE) / MINUTES[ut]
             if (fin - debut).total_seconds() / 86400 * par_jour > MAX_BOUGIES_FENETRE:
@@ -462,6 +492,41 @@ def charger_actifs(actions: list[str], cryptos: list[str], maintenant: pd.Timest
             cols = ["start", "end", "open", "high", "low", "close"]
             out.append(Actif(s, True, dj[cols], d4[cols], maintenant, hb))
         print(f"Cours des cryptos : {len(cryptos)}", flush=True)
+    return out
+
+
+def charger_europe(symboles: list[str], maintenant: pd.Timestamp, pause: float = 1.0) -> list[Actif]:
+    """Euro Stoxx 50 : bougies D de Stooq (clé gratuite STOOQ_APIKEY, jamais affichée). Sans clé, rien."""
+    cle = (os.environ.get("STOOQ_APIKEY") or "").strip()
+    if not symboles:
+        return []
+    if not cle:
+        print("Euro Stoxx 50 : pas de clé Stooq (secret STOOQ_APIKEY), actions européennes ignorées.",
+              file=sys.stderr)
+        return []
+    http = ap.Http(headers={"User-Agent": "tct-model/1.0"}, retries=2)
+    vide = pd.DataFrame(columns=["start", "end", "open", "high", "low", "close"])
+    out: list[Actif] = []
+    for k, s in enumerate(symboles):
+        if k:
+            time.sleep(pause)
+        url = f"{STOOQ}?s={SYMBOLES_STOOQ.get(s, s.lower())}&i=d&d1={DEBUT_JOUR_ACTIONS.replace('-', '')}&apikey={cle}"
+        try:
+            texte = http.request(url).decode("utf-8", "replace")
+        except Exception as err:  # noqa: BLE001 — le message contiendrait l'adresse, donc la clé
+            print(f"{s} : cours Stooq indisponibles ({type(err).__name__} {getattr(err, 'status', '')}), ignoré.",
+                  file=sys.stderr)
+            continue
+        if not texte.startswith("Date"):
+            debut_txt = texte.strip().splitlines()[0][:80] if texte.strip() else "réponse vide"
+            print(f"{s} : pas de cours Stooq ({debut_txt.replace(cle, '***')}), ignoré.", file=sys.stderr)
+            continue
+        jour = journalier_stooq(texte)
+        if jour.empty:
+            print(f"{s} : aucun cours Stooq, ignoré.", file=sys.stderr)
+            continue
+        out.append(Actif(s, False, jour, vide, maintenant, None, europe=True))
+    print(f"Cours journaliers de l'Euro Stoxx 50 (Stooq) : {len(out)}/{len(symboles)}", flush=True)
     return out
 
 
@@ -829,9 +894,9 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
         "# Ranges — modèles d'accumulation et de distribution",
         "",
         f"_Mis à jour le {maintenant.tz_convert('Europe/Paris').strftime('%d/%m/%Y à %H h %M')} (Paris) — "
-        f"{n_actifs} actifs (S&P 500 + cryptos), ranges en D : un range par jambe du Zig Zag, d'au moins 10 % ; "
-        f"gros mouvement (au moins 3 fois un mouvement habituel) signalé. Actions Alpaca ajustées des "
-        f"dividendes, séance de New York ; cryptos Binance (paires USDT) ; seules les bougies terminées comptent._",
+        f"{n_actifs} actifs (S&P 500, Euro Stoxx 50 et cryptos), ranges en D : un range par jambe du Zig Zag, d'au moins 10 % ; "
+        f"gros mouvement (au moins 3 fois un mouvement habituel) signalé. Actions US Alpaca ajustées des "
+        f"dividendes, séance de New York ; Euro Stoxx 50 : Stooq, bougies D seulement ; cryptos Binance (paires USDT) ; seules les bougies terminées comptent._",
         "",
         f"> {AVERTISSEMENT}",
         "",
@@ -1139,16 +1204,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     maintenant = pd.Timestamp.now(tz="UTC").floor("min")
+    europeennes = univers_europe()
     if args.symboles:
         demandes = [s.strip().upper() for s in args.symboles.split(",") if s.strip()]
-        actions = [s for s in demandes if "/" not in s]
+        europe = [s for s in demandes if s in europeennes]
+        actions = [s for s in demandes if "/" not in s and s not in europe]
         cryptos = [s for s in demandes if "/" in s]
     else:
         actions = univers_actions()
+        europe = europeennes
         cryptos = univers_crypto(n=args.cryptos)
-    print(f"Univers : {len(actions)} actions, {len(cryptos)} cryptos ({', '.join(cryptos)})", flush=True)
+    print(f"Univers : {len(actions)} actions US, {len(europe)} actions de l'Euro Stoxx 50, {len(cryptos)} cryptos "
+          f"({', '.join(cryptos)})", flush=True)
 
-    actifs = charger_actifs(actions, cryptos, maintenant)
+    actifs = charger_actifs(actions, cryptos, maintenant) + charger_europe(europe, maintenant)
     lignes: list[dict] = []
     erreurs: list[str] = []
     debut = time.monotonic()
@@ -1170,7 +1239,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"{actif.symbole} : échec de l'analyse\n{err}", file=sys.stderr)
             if i % 50 == 0 or i == len(actifs):
                 print(f"Analyse : {i}/{len(actifs)} ({time.monotonic() - debut:.0f} s)", flush=True)
-    erreurs += sorted(set(actions + cryptos) - {a.symbole for a in actifs})
+    erreurs += sorted(set(actions + cryptos + europe) - {a.symbole for a in actifs})
 
     recentes = alertes(lignes, maintenant, args.jours)
     etat = lire_etat(args.etat)
@@ -1209,7 +1278,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     print(f"{len(recentes)} alerte(s) récente(s), {len(nouvelles)} nouvelle(s) ; rapport : "
           f"{args.sortie / 'rapport_ranges.md'}")
     # Trop d'actifs en échec : données manquantes, le passage est signalé en échec
-    return 1 if len(erreurs) > max(10, 0.1 * (len(actions) + len(cryptos))) else 0
+    # (les actions européennes ne comptent pas : sans clé Stooq, ou si Stooq refuse, le reste doit passer)
+    hors_europe = [e for e in erreurs if e not in europe]
+    return 1 if len(hors_europe) > max(10, 0.1 * (len(actions) + len(cryptos))) else 0
 
 
 if __name__ == "__main__":

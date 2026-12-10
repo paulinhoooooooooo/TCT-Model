@@ -311,3 +311,21 @@ def test_notification_des_modeles_valides_par_un_bos():
     assert "BOS le 02/12/26" in corps.split("\n")[1]
     etat = sr.etat_suivant({}, [], MAINTENANT, [], [], [sr.cle_range(avec)])
     assert etat["liste_bos"] == [sr.cle_range(avec)]
+
+
+def test_euro_stoxx_50_bougies_d_de_stooq(monkeypatch):
+    europe = sr.univers_europe()
+    assert len(europe) == 50 and "SAP.DE" in europe and "MC.PA" in europe
+    assert sr.SYMBOLES_STOOQ["SAP.DE"] == "sap.de" and sr.nom("MC.PA").startswith("LVMH")
+    texte = "Date,Open,High,Low,Close,Volume\n2026-12-08,230.1,233.0,229.5,232.4,100\n2026-12-09,232.0,235.2,231.1,234.9,120\n"
+    jour = sr.journalier_stooq(texte)
+    assert list(jour["close"]) == [232.4, 234.9]
+    assert jour["start"].iloc[0] == pd.Timestamp("2026-12-08 09:00", tz="Europe/Paris")
+    assert jour["end"].iloc[1] == pd.Timestamp("2026-12-09 17:30", tz="Europe/Paris")
+    vide = pd.DataFrame(columns=["start", "end", "open", "high", "low", "close"])
+    sap = sr.Actif("SAP.DE", False, jour, vide, pd.Timestamp("2026-12-10 06:00", tz="UTC"), None, europe=True)
+    assert len(sap.barres("D", jour["start"].iloc[0], jour["end"].iloc[1])) == 2
+    assert sap.barres("1h", jour["start"].iloc[0], jour["end"].iloc[1]).empty      # pas d'intraday
+    assert sr._quand(jour, 1, "D", False) == "09/12/26"
+    monkeypatch.delenv("STOOQ_APIKEY", raising=False)
+    assert sr.charger_europe(["SAP.DE"], pd.Timestamp("2026-12-10 06:00", tz="UTC")) == []   # sans clé : rien

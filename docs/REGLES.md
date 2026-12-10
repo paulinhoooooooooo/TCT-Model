@@ -216,3 +216,7 @@ rapport indique où il a été trouvé.
     de la baisse) ; tous les ranges encore valides (vivants, 3e touche pas faite) sont gardés, même anciens
     (exemple : NOG, bas du 09/04/25, BOS le 10/06/25 au-dessus du sommet du 26/03/25 à 27,80).
   - Colonnes `bos_haussier_le` et `bos_baissier_le` de `ranges.csv`. La note sur 5 reste.
+- **Euro Stoxx 50 ajouté** (liste `scanner/euro_stoxx_50.csv`, composition de septembre 2026, à mettre à jour
+  à chaque révision de septembre). Cours D de Stooq (clé gratuite, secret GitHub `STOOQ_APIKEY` ; sans clé,
+  les actions européennes sont ignorées). Pas de bougies intraday : la zone (FVG) et la liquidité ne sont
+  cherchées qu'en D. Comme les actions US : accumulations seulement.
