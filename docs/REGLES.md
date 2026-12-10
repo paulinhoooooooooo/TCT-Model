@@ -208,9 +208,9 @@ rapport indique où il a été trouvé.
 
 - **BOS obligatoire, à la place de la forte baisse, pour la notification.** Un modèle n'est envoyé que si son
   range est validé par un BOS :
-  - accumulation : après le point bas du range (1re touche en bas) et avant la 2e touche en bas, le prix
-    passe en mèche au-dessus du dernier sommet du Zig Zag d'avant ce point bas (le premier point en haut du
-    range est plus haut que le sommet précédent) ;
+  - accumulation : après le point bas du range (1re touche en bas), le prix passe en mèche au-dessus du
+    dernier sommet du Zig Zag d'avant ce point bas, à n'importe quel moment (pas forcément au premier point
+    en haut du range) ;
   - distribution (cryptos) : l'inverse, sous le dernier creux d'avant le point haut du range ;
   - le range peut être celui du BOS (du bas jusqu'au sommet qui casse) ou un range d'avant (dernière jambe
     de la baisse) ; tous les ranges encore valides (vivants, 3e touche pas faite) sont gardés, même anciens

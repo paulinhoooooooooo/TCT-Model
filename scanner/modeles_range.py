@@ -463,19 +463,17 @@ def creux_apres_forte_baisse(pivots: list, c: np.ndarray, baisse_min: float = BA
 def bos_du_range(rng: RangeTCT, pivots: list, high: np.ndarray, low: np.ndarray, cote: str) -> Optional[int]:
     """BOS qui valide le range (10/12/2026) : bougie du BOS, ou None.
 
-    Accumulation (cote « bas ») : après le point bas du range (sa 1re touche en bas) et avant la 2e touche en
-    bas, le prix dépasse en mèche le dernier sommet du Zig Zag d'avant ce point bas (le premier point en haut
-    du range est plus haut que le sommet précédent). Le range peut être celui du BOS (du bas jusqu'au sommet
-    qui casse) ou un range d'avant (dernière jambe de la baisse). Distribution : l'inverse avec les creux."""
+    Accumulation (cote « bas ») : après le point bas du range (sa 1re touche en bas), le prix dépasse en mèche,
+    à n'importe quel moment, le dernier sommet du Zig Zag d'avant ce point bas. Ce n'est pas forcément le
+    premier point en haut. Le range peut être celui du BOS (du bas jusqu'au sommet qui casse) ou un range
+    d'avant (dernière jambe de la baisse). Distribution : l'inverse avec les creux."""
     point = rng.cote_extreme(cote)
     autre = "haut" if cote == "bas" else "bas"
     avant = [q for q in pivots if q.type == autre and q.barre < point.barre]
     if not avant:
         return None
     ref = avant[-1].prix
-    s = rng.cotes.get(cote)
-    fin = s.barres_touches[1] - 1 if s is not None and len(s.barres_touches) >= 2 else len(high) - 1
-    for j in range(point.barre + 1, min(fin, len(high) - 1) + 1):
+    for j in range(point.barre + 1, len(high)):
         if (cote == "bas" and high[j] > ref) or (cote == "haut" and low[j] < ref):
             return j
     return None

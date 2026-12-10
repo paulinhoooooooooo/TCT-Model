@@ -421,8 +421,10 @@ def test_bos_premier_passage_en_haut_au_dessus_du_sommet_d_avant_le_bas():
     jambe = mr.RangeTCT(a=piv[2], b=piv[3], milieu_atteint=12, validation=12, croisement_a=9, haut0=80, bas0=40,
                         cotes={"bas": mr.Cote(touches=2, barres_touches=[10, 18])})
     assert mr.bos_du_range(jambe, piv, high, low, "bas") == 13
-    # le prix reste sous 80 jusqu'à la 2e touche en bas (cas de KEYS et GOOG en novembre 2026) : pas de BOS,
-    # même s'il passe 80 après la 2e touche
-    sans = np.minimum(high, 78.0)
-    sans[19] = 90.0
-    assert mr.bos_du_range(apres, piv[:4] + [P(15, 78, "haut")], sans, np.minimum(low, 73.0), "bas") is None
+    # le premier point en haut reste sous 80 : le BOS vient plus tard, quand le prix passe 80 (bougie 19)
+    plus_tard = np.minimum(high, 78.0)
+    plus_tard[19] = 90.0
+    piv_78 = piv[:4] + [P(15, 78, "haut")]
+    assert mr.bos_du_range(apres, piv_78, plus_tard, np.minimum(low, 73.0), "bas") == 19
+    # le prix ne repasse jamais 80 (cas de KEYS et GOOG en novembre 2026) : pas de BOS
+    assert mr.bos_du_range(apres, piv_78, np.minimum(high, 78.0), np.minimum(low, 73.0), "bas") is None

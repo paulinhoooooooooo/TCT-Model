@@ -663,7 +663,7 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
                 ln = decrire(actif, ut, df, rng)
                 fb = fortes.get(rng.a.barre)
                 ln["forte_baisse"] = fb[3] if fb is not None and rng.b.barre == fb[2].barre else np.nan
-                # BOS qui valide le range : premier passage en haut après le bas du range (ou l'inverse)
+                # BOS qui valide le range : après le bas du range, passage au-dessus du sommet d'avant ce bas
                 for cote, sens in (("bas", "haussier"), ("haut", "baissier")):
                     j = mr.bos_du_range(rng, pivots, h, l, cote)
                     ln[f"bos_{sens}_le"] = _quand(df, j, ut, actif.crypto) if j is not None else ""
@@ -1080,8 +1080,8 @@ def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien:
 def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                 max_octets: int = 3700) -> Optional[tuple[str, str]]:
     """Notification de la nuit (10/12/2026) : modèles validés par un BOS."""
-    pied = ("Range validé par un BOS (après le bas du range, le premier passage en haut dépasse le sommet "
-            "d'avant ce bas ; l'inverse pour une distribution) : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). Note /5 : chance "
+    pied = ("Range validé par un BOS (après le bas du range, le prix passe au-dessus du sommet d'avant ce bas, "
+            "pas forcément au premier point ; l'inverse pour une distribution) : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). Note /5 : chance "
             "d'aller chercher la 3e touche dans le temps qui reste (−1 si le 1/3 est dépassé), meilleures notes en haut.")
     return _message_liste(modeles, veille, lien, "Après BOS", pied,
                           lambda ln, cote: f"BOS le {ln[f'bos_{sens_du_bos(cote)}_le']}", max_octets)
