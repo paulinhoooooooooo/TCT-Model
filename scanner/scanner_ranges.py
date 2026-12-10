@@ -647,6 +647,7 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
         pivots = mr.zigzag(h, l, c, o)
         # vue D : ranges qui partent du plus bas d'une forte baisse (alerte « après forte baisse »)
         fortes = mr.creux_apres_forte_baisse(pivots, c, recul=mr.RECUL_JAMBES.get(ut)) if ut == "D" else {}
+        casses = mr.bos_du_zigzag(pivots, h, l)
 
         def seuils(rng: mr.RangeTCT, df=df, ut=ut):
             if rng.mort is not None and df.at[rng.mort, "end"] < limite:
@@ -663,6 +664,10 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
                 ln = decrire(actif, ut, df, rng)
                 fb = fortes.get(rng.a.barre)
                 ln["forte_baisse"] = fb[3] if fb is not None and rng.b.barre == fb[2].barre else np.nan
+                # BOS sur le range ou après lui (le point du BOS n'est pas avant le début du range)
+                for sens in ("haussier", "baissier"):
+                    j = next((b for b, p, s in casses if s == sens and p >= rng.a.barre), None)
+                    ln[f"bos_{sens}_le"] = _quand(df, j, ut, actif.crypto) if j is not None else ""
                 lignes.append(ln)
     return lignes
 
@@ -1014,39 +1019,73 @@ def modeles_forte_baisse(modeles: list[dict]) -> list[dict]:
     return [ln for ln in modeles if ln["ut"] == "D" and pd.notna(ln.get("forte_baisse", np.nan))]
 
 
-def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
-                         max_octets: int = 3700) -> Optional[tuple[str, str]]:
-    """Notification à part : modèles après une forte baisse (2e touche + retour au 0,5, 3e touche attendue)."""
-    if not fortes:
+def sens_du_bos(cote: Optional[str]) -> str:
+    """Accumulation (côté bas) : BOS haussier ; distribution (côté haut) : BOS baissier."""
+    return "haussier" if cote == "bas" else "baissier"
+
+
+def modeles_bos(modeles: list[dict]) -> list[dict]:
+    """Modèles en cours (vue D) validés par un BOS (10/12/2026) : BOS haussier pour une accumulation,
+    baissier pour une distribution, sur le range ou après lui."""
+    out = []
+    for ln in modeles:
+        quand = ln.get(f"bos_{sens_du_bos(cote_modele(ln))}_le")
+        if ln["ut"] == "D" and isinstance(quand, str) and quand:
+            out.append(ln)
+    return out
+
+
+def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[str], titre: str, pied: str,
+                   detail, max_octets: int = 3700) -> Optional[tuple[str, str]]:
+    """Une ligne par modèle (2e touche + retour au 0,5, 3e touche attendue), meilleures notes en haut."""
+    if not modeles:
         return None
     veille = veille or set()
-    lignes = []
+
     def ordre(ln):
         n = _note(ln, cote_modele(ln))
         return (-(n if not math.isnan(n) else -1), cle_range(ln) in veille, ln["actif"])
 
-    for ln in sorted(fortes, key=ordre):
+    lignes = []
+    for ln in sorted(modeles, key=ordre):
         cote = cote_modele(ln)
         nouveau = "🆕 " if cle_range(ln) not in veille else ""
+        al = _date(ln.get(f"{cote}_alerte_ts"))
         lignes.append(f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
                       f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)} · "
-                      f"retour au 0,5 le {_date(ln.get(f'{cote}_alerte_ts'))[:6]}{_date(ln.get(f'{cote}_alerte_ts'))[8:]} · "
-                      f"baisse −{round(100 * ln['forte_baisse'])} %{_note_txt(ln, cote)}")
-    pied = (f"Après une baisse d'au moins {round(100 * mr.BAISSE_FORTE)} % : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). "
-            "Note /5 : chance d'aller chercher la 3e touche dans le temps qui reste (−1 si le 1/3 est dépassé), "
-            "meilleures notes en haut.")
+                      f"retour au 0,5 le {al[:6]}{al[8:]} · {detail(ln, cote)}{_note_txt(ln, cote)}")
     if lien:
         pied += f"\nRapport complet : {lien}"
     corps, gardees = "", 0
-    for k, x in enumerate(lignes):
+    for k in range(len(lignes)):
         essai = "\n".join(lignes[:k + 1]) + "\n\n" + pied
         if len(essai.encode()) > max_octets:
             break
         corps, gardees = essai, k + 1
     if gardees < len(lignes):
         corps = "\n".join(lignes[:gardees]) + f"\n… et {len(lignes) - gardees} autres dans le rapport.\n\n" + pied
-    n_nouveaux = sum(cle_range(ln) not in veille for ln in fortes)
-    return (f"Après forte baisse : {len(fortes)} modèle{'s' if len(fortes) > 1 else ''} (dont {n_nouveaux} 🆕)", corps)
+    n_nouveaux = sum(cle_range(ln) not in veille for ln in modeles)
+    return (f"{titre} : {len(modeles)} modèle{'s' if len(modeles) > 1 else ''} (dont {n_nouveaux} 🆕)", corps)
+
+
+def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
+                         max_octets: int = 3700) -> Optional[tuple[str, str]]:
+    """Notification « après forte baisse » (du 18/11 au 10/12/2026, remplacée par le BOS)."""
+    pied = (f"Après une baisse d'au moins {round(100 * mr.BAISSE_FORTE)} % : 2 touches d'un côté + retour au 0,5, "
+            "3e touche attendue (vue D). Note /5 : chance d'aller chercher la 3e touche dans le temps qui reste "
+            "(−1 si le 1/3 est dépassé), meilleures notes en haut.")
+    return _message_liste(fortes, veille, lien, "Après forte baisse", pied,
+                          lambda ln, cote: f"baisse −{round(100 * ln['forte_baisse'])} %", max_octets)
+
+
+def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
+                max_octets: int = 3700) -> Optional[tuple[str, str]]:
+    """Notification de la nuit (10/12/2026) : modèles validés par un BOS."""
+    pied = ("Range validé par un BOS (sommet du Zig Zag au-dessus du précédent, ou creux en dessous pour une "
+            "distribution) : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). Note /5 : chance "
+            "d'aller chercher la 3e touche dans le temps qui reste (−1 si le 1/3 est dépassé), meilleures notes en haut.")
+    return _message_liste(modeles, veille, lien, "Après BOS", pied,
+                          lambda ln, cote: f"BOS le {ln[f'bos_{sens_du_bos(cote)}_le']}", max_octets)
 
 
 def ordre_d_envoi(messages: list) -> list:
@@ -1070,7 +1109,8 @@ def nouvelles_alertes(alertes_recentes: list[dict], etat: dict) -> list[dict]:
 
 
 def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
-                 liste: Optional[list[str]] = None, liste_forte_baisse: Optional[list[str]] = None) -> dict:
+                 liste: Optional[list[str]] = None, liste_forte_baisse: Optional[list[str]] = None,
+                 liste_bos: Optional[list[str]] = None) -> dict:
     garde = maintenant - pd.Timedelta(days=GARDE_ALERTES)
     memo = {k: v for k, v in (etat.get("alertes_envoyees") or {}).items() if pd.Timestamp(v, tz="UTC") >= garde}
     for a in envoyees:
@@ -1078,7 +1118,8 @@ def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
     return {"genere_le": maintenant.strftime("%Y-%m-%dT%H:%M:%SZ"), "alertes_envoyees": memo,
             "liste": sorted(liste) if liste is not None else etat.get("liste", []),
             "liste_forte_baisse": (sorted(liste_forte_baisse) if liste_forte_baisse is not None
-                                   else etat.get("liste_forte_baisse", []))}
+                                   else etat.get("liste_forte_baisse", [])),
+            "liste_bos": sorted(liste_bos) if liste_bos is not None else etat.get("liste_bos", [])}
 
 
 # =============================================================================
@@ -1140,14 +1181,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         rapport(lignes, nouvelles, maintenant, len(actifs), erreurs, args.jours), encoding="utf-8")
     cols = [c for c in (lignes[0].keys() if lignes else []) if not c.endswith("_ts")]
     pd.DataFrame(lignes, columns=cols or None).to_csv(args.sortie / "ranges.csv", index=False)
-    # Notification de la nuit (depuis le 18/11/2026) : seulement les modèles après une forte baisse.
-    # Les autres modèles en cours restent dans le rapport, sans notification ; rien n'est envoyé s'il n'y en a pas.
+    # Notification de la nuit (depuis le 10/12/2026) : seulement les modèles validés par un BOS (avant :
+    # après une forte baisse). Les autres restent dans le rapport ; rien n'est envoyé s'il n'y en a pas.
     modeles = modeles_en_cours(lignes)
     fortes = modeles_forte_baisse(modeles)
-    m_fb = message_forte_baisse(fortes, set(etat.get("liste_forte_baisse") or []), args.lien)
-    a_envoyer = [m_fb] if m_fb else []
+    avec_bos = modeles_bos(modeles)
+    m_bos = message_bos(avec_bos, set(etat.get("liste_bos") or []), args.lien)
+    a_envoyer = [m_bos] if m_bos else []
     (args.sortie / "notification.md").write_text(
-        "\n\n".join(f"# {t}\n\n{m}" for t, m in a_envoyer) or "Aucun modèle après forte baisse : pas de notification.",
+        "\n\n".join(f"# {t}\n\n{m}" for t, m in a_envoyer) or "Aucun modèle validé par un BOS : pas de notification.",
         encoding="utf-8")
     envoye = True
     if args.notifier:
@@ -1161,8 +1203,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     # La liste n'est retenue comme « liste d'hier » que si elle a bien été envoyée
     liste = [cle_range(ln) for ln in modeles] if envoye else None
     liste_fb = [cle_range(ln) for ln in fortes] if envoye else None
+    liste_bos = [cle_range(ln) for ln in avec_bos] if envoye else None
     (args.sortie / "etat_ranges.json").write_text(
-        json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb),
+        json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb, liste_bos),
                    ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(recentes)} alerte(s) récente(s), {len(nouvelles)} nouvelle(s) ; rapport : "
           f"{args.sortie / 'rapport_ranges.md'}")

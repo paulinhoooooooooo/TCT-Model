@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-renvoyer_notification.py — Renvoie la notification « après forte baisse » du dernier rapport
+renvoyer_notification.py — Renvoie la notification « après BOS » du dernier rapport
 ============================================================================================
 
-Lit `ranges.csv` (branche ranges-rapport), reconstruit le message « Après forte baisse » et l'envoie
+Lit `ranges.csv` (branche ranges-rapport), reconstruit le message « Après BOS » et l'envoie
 sur ntfy. Liste ensuite les messages que ntfy.sh garde en mémoire sur le sujet (12 dernières heures),
 pour vérifier que l'envoi a bien été reçu par le serveur. Le nom du sujet n'est jamais affiché.
 
@@ -23,7 +23,8 @@ import pandas as pd
 import notifier
 import scanner_ranges as sr
 
-TEXTE = ("nom", "range_premier", "type_range", "sens_mort", "mort_le", "classe", "ut")
+TEXTE = ("nom", "range_premier", "type_range", "sens_mort", "mort_le", "classe", "ut", "bos_haussier_le",
+         "bos_baissier_le")
 
 
 def lire_lignes(chemin: str) -> list[dict]:
@@ -53,10 +54,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     lignes = lire_lignes(args.csv)
-    fortes = sr.modeles_forte_baisse(sr.modeles_en_cours(lignes))
-    m = sr.message_forte_baisse(fortes, {sr.cle_range(ln) for ln in fortes}, args.lien)  # renvoi : pas de 🆕
+    avec_bos = sr.modeles_bos(sr.modeles_en_cours(lignes))
+    m = sr.message_bos(avec_bos, {sr.cle_range(ln) for ln in avec_bos}, args.lien)  # renvoi : pas de 🆕
     if m is None:
-        print("Aucun modèle après forte baisse dans ce rapport : rien à renvoyer.")
+        print("Aucun modèle validé par un BOS dans ce rapport : rien à renvoyer.")
     else:
         titre, texte = f"Renvoi — {m[0]}", m[1]
         ok = notifier.send(titre, texte, click=args.lien)

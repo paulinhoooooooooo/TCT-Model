@@ -293,3 +293,21 @@ def test_note_dans_la_notification_meilleures_notes_en_haut():
     assert lignes[1].startswith("🆕 KEYS") and lignes[1].endswith("note 1/5")
     assert "| 1/5 |" in sr.ligne_tableau(modele("KEYS", 1.0), "bas")
     assert "| — |" in sr.ligne_tableau(ligne(alerte=MAINTENANT, sens="bas"), "bas")
+
+
+def test_notification_des_modeles_valides_par_un_bos():
+    avec = dict(ligne(actif="SLB", alerte=MAINTENANT, sens="bas"), bos_haussier_le="13/11/26", bos_baissier_le="",
+                bas_note=3.0)
+    sans = dict(ligne(actif="KEYS", alerte=MAINTENANT, sens="bas"), bos_haussier_le="", bos_baissier_le="")
+    mauvais_sens = dict(ligne(actif="GOOG", alerte=MAINTENANT, sens="bas"), bos_haussier_le="",
+                        bos_baissier_le="20/11/26")
+    zec = dict(ligne(actif="ZEC/USDT", alerte=MAINTENANT), classe="crypto", bos_haussier_le="",
+               bos_baissier_le="02/12/26")                                    # distribution : BOS baissier
+    retenus = sr.modeles_bos(sr.modeles_en_cours([avec, sans, mauvais_sens, zec]))
+    assert [m["actif"] for m in retenus] == ["SLB", "ZEC/USDT"]
+    titre, corps = sr.message_bos(retenus, veille={sr.cle_range(zec)})
+    assert titre == "Après BOS : 2 modèles (dont 1 🆕)"
+    assert corps.split("\n")[0].startswith("🆕 SLB") and corps.split("\n")[0].endswith("BOS le 13/11/26 · note 3/5")
+    assert "BOS le 02/12/26" in corps.split("\n")[1]
+    etat = sr.etat_suivant({}, [], MAINTENANT, [], [], [sr.cle_range(avec)])
+    assert etat["liste_bos"] == [sr.cle_range(avec)]

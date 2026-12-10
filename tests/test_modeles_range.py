@@ -404,3 +404,24 @@ def test_creux_apres_une_forte_baisse_et_jambe_nette():
     assert mr.creux_apres_forte_baisse(piv22, np.full(25, 80.0), baisse_min=0.30) == {}
     c[28] = 79
     assert list(mr.creux_apres_forte_baisse(piv, c, bos=True)) == [25]                  # BOS pendant la jambe
+
+
+def test_bos_sommet_au_dessus_du_sommet_precedent():
+    from zigzag import Pivot
+    P = lambda b, prix, ty: Pivot(b, prix, ty, b + 2)                                   # noqa: E731
+    high = np.full(20, 50.0)
+    low = np.full(20, 30.0)
+    high[13], high[15] = 82.0, 85.0                       # 1re bougie au-dessus de 80 : la 13
+    # baisse 100 -> 60 -> 80 (sommet plus bas) -> 40 (plus bas), puis sommet 85 > 80 : BOS haussier
+    piv = [P(0, 100, "haut"), P(5, 60, "bas"), P(8, 80, "haut"), P(10, 40, "bas"), P(15, 85, "haut")]
+    assert mr.bos_du_zigzag(piv, high, low) == [(13, 15, "haussier")]
+    # le sommet après le plus bas reste sous 80 : pas de BOS (cas de KEYS et GOOG en novembre 2026)
+    sans = piv[:4] + [P(15, 75, "haut")]
+    assert mr.bos_du_zigzag(sans, np.minimum(high, 75.0), low) == []
+    # jambe en cours, pas encore validée par le Zig Zag : le BOS compte dès que le prix passe 80
+    assert mr.bos_du_zigzag(piv[:4], high, low) == [(13, 15, "haussier")]
+    # distribution : creux sous le creux précédent, qui était plus haut que celui d'avant
+    piv_b = [P(0, 100, "bas"), P(5, 140, "haut"), P(8, 120, "bas"), P(10, 160, "haut"), P(15, 110, "bas")]
+    low_b = np.full(20, 130.0)
+    low_b[14], low_b[15] = 118.0, 110.0
+    assert mr.bos_du_zigzag(piv_b, np.full(20, 170.0), low_b) == [(14, 15, "baissier")]
