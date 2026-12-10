@@ -647,7 +647,6 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
         pivots = mr.zigzag(h, l, c, o)
         # vue D : ranges qui partent du plus bas d'une forte baisse (alerte « après forte baisse »)
         fortes = mr.creux_apres_forte_baisse(pivots, c, recul=mr.RECUL_JAMBES.get(ut)) if ut == "D" else {}
-        casses = mr.bos_du_zigzag(pivots, h, l)
 
         def seuils(rng: mr.RangeTCT, df=df, ut=ut):
             if rng.mort is not None and df.at[rng.mort, "end"] < limite:
@@ -664,9 +663,9 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
                 ln = decrire(actif, ut, df, rng)
                 fb = fortes.get(rng.a.barre)
                 ln["forte_baisse"] = fb[3] if fb is not None and rng.b.barre == fb[2].barre else np.nan
-                # BOS sur le range ou après lui (le point du BOS n'est pas avant le début du range)
-                for sens in ("haussier", "baissier"):
-                    j = next((b for b, p, s in casses if s == sens and p >= rng.a.barre), None)
+                # BOS qui valide le range : premier passage en haut après le bas du range (ou l'inverse)
+                for cote, sens in (("bas", "haussier"), ("haut", "baissier")):
+                    j = mr.bos_du_range(rng, pivots, h, l, cote)
                     ln[f"bos_{sens}_le"] = _quand(df, j, ut, actif.crypto) if j is not None else ""
                 lignes.append(ln)
     return lignes
@@ -1081,8 +1080,8 @@ def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien:
 def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                 max_octets: int = 3700) -> Optional[tuple[str, str]]:
     """Notification de la nuit (10/12/2026) : modèles validés par un BOS."""
-    pied = ("Range validé par un BOS (sommet du Zig Zag au-dessus du précédent, ou creux en dessous pour une "
-            "distribution) : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). Note /5 : chance "
+    pied = ("Range validé par un BOS (après le bas du range, le premier passage en haut dépasse le sommet "
+            "d'avant ce bas ; l'inverse pour une distribution) : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). Note /5 : chance "
             "d'aller chercher la 3e touche dans le temps qui reste (−1 si le 1/3 est dépassé), meilleures notes en haut.")
     return _message_liste(modeles, veille, lien, "Après BOS", pied,
                           lambda ln, cote: f"BOS le {ln[f'bos_{sens_du_bos(cote)}_le']}", max_octets)

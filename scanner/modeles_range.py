@@ -460,34 +460,25 @@ def creux_apres_forte_baisse(pivots: list, c: np.ndarray, baisse_min: float = BA
     return out
 
 
-def bos_du_zigzag(pivots: list, high: np.ndarray, low: np.ndarray) -> list[tuple[int, int, str]]:
-    """BOS du Zig Zag (10/12/2026), dans l'ordre du temps : (bougie qui casse, bougie du point, sens).
+def bos_du_range(rng: RangeTCT, pivots: list, high: np.ndarray, low: np.ndarray, cote: str) -> Optional[int]:
+    """BOS qui valide le range (10/12/2026) : bougie du BOS, ou None.
 
-    Haussier : un sommet passe (en mèche) au-dessus du sommet précédent, alors que ce sommet précédent était
-    plus bas que celui d'avant (la structure baissière est cassée). Baissier : l'inverse avec les creux.
-    La bougie qui casse est la première qui dépasse le sommet (ou le creux) précédent. La jambe en cours,
-    pas encore validée par le Zig Zag, compte aussi dès qu'elle dépasse."""
-    high = np.asarray(high, dtype=float)
-    low = np.asarray(low, dtype=float)
-    pts = [(p.barre, p.prix, p.type) for p in pivots]
-    if pts and pts[-1][0] + 1 < len(high):                 # extrême de la jambe en cours
-        j0 = pts[-1][0] + 1
-        if pts[-1][2] == "bas":
-            j = j0 + int(np.argmax(high[j0:]))
-            pts.append((j, float(high[j]), "haut"))
-        else:
-            j = j0 + int(np.argmin(low[j0:]))
-            pts.append((j, float(low[j]), "bas"))
-    out = []
-    for k in range(4, len(pts)):
-        barre, prix, ty = pts[k]
-        ref, avant = pts[k - 2][1], pts[k - 4][1]
-        debut = pts[k - 1][0] + 1
-        if ty == "haut" and prix > ref and ref < avant:
-            out.append((debut + int(np.argmax(high[debut:barre + 1] > ref)), barre, "haussier"))
-        elif ty == "bas" and prix < ref and ref > avant:
-            out.append((debut + int(np.argmax(low[debut:barre + 1] < ref)), barre, "baissier"))
-    return out
+    Accumulation (cote « bas ») : après le point bas du range (sa 1re touche en bas) et avant la 2e touche en
+    bas, le prix dépasse en mèche le dernier sommet du Zig Zag d'avant ce point bas (le premier point en haut
+    du range est plus haut que le sommet précédent). Le range peut être celui du BOS (du bas jusqu'au sommet
+    qui casse) ou un range d'avant (dernière jambe de la baisse). Distribution : l'inverse avec les creux."""
+    point = rng.cote_extreme(cote)
+    autre = "haut" if cote == "bas" else "bas"
+    avant = [q for q in pivots if q.type == autre and q.barre < point.barre]
+    if not avant:
+        return None
+    ref = avant[-1].prix
+    s = rng.cotes.get(cote)
+    fin = s.barres_touches[1] - 1 if s is not None and len(s.barres_touches) >= 2 else len(high) - 1
+    for j in range(point.barre + 1, min(fin, len(high) - 1) + 1):
+        if (cote == "bas" and high[j] > ref) or (cote == "haut" and low[j] < ref):
+            return j
+    return None
 
 
 def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],

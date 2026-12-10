@@ -203,3 +203,16 @@ rapport indique où il a été trouvé.
     `*_cible_3e`, `*_bougies_restantes`, `*_volatilite`, `*_chance_3e`, `*_note`.
 - **Forte baisse à partir de 20 %** (au lieu de 30 %) : du plus haut au plus bas de la baisse, sommets et
   creux de plus en plus bas sur le Zig Zag.
+
+## Changement du 10/12/2026 (essai)
+
+- **BOS obligatoire, à la place de la forte baisse, pour la notification.** Un modèle n'est envoyé que si son
+  range est validé par un BOS :
+  - accumulation : après le point bas du range (1re touche en bas) et avant la 2e touche en bas, le prix
+    passe en mèche au-dessus du dernier sommet du Zig Zag d'avant ce point bas (le premier point en haut du
+    range est plus haut que le sommet précédent) ;
+  - distribution (cryptos) : l'inverse, sous le dernier creux d'avant le point haut du range ;
+  - le range peut être celui du BOS (du bas jusqu'au sommet qui casse) ou un range d'avant (dernière jambe
+    de la baisse) ; tous les ranges encore valides (vivants, 3e touche pas faite) sont gardés, même anciens
+    (exemple : NOG, bas du 09/04/25, BOS le 10/06/25 au-dessus du sommet du 26/03/25 à 27,80).
+  - Colonnes `bos_haussier_le` et `bos_baissier_le` de `ranges.csv`. La note sur 5 reste.

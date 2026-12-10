@@ -406,22 +406,23 @@ def test_creux_apres_une_forte_baisse_et_jambe_nette():
     assert list(mr.creux_apres_forte_baisse(piv, c, bos=True)) == [25]                  # BOS pendant la jambe
 
 
-def test_bos_sommet_au_dessus_du_sommet_precedent():
+def test_bos_premier_passage_en_haut_au_dessus_du_sommet_d_avant_le_bas():
     from zigzag import Pivot
     P = lambda b, prix, ty: Pivot(b, prix, ty, b + 2)                                   # noqa: E731
-    high = np.full(20, 50.0)
-    low = np.full(20, 30.0)
-    high[13], high[15] = 82.0, 85.0                       # 1re bougie au-dessus de 80 : la 13
-    # baisse 100 -> 60 -> 80 (sommet plus bas) -> 40 (plus bas), puis sommet 85 > 80 : BOS haussier
+    # baisse 100 -> 60 -> 80 (sommet d'avant le bas) -> 40 (bas du range), puis montée jusqu'à 85
     piv = [P(0, 100, "haut"), P(5, 60, "bas"), P(8, 80, "haut"), P(10, 40, "bas"), P(15, 85, "haut")]
-    assert mr.bos_du_zigzag(piv, high, low) == [(13, 15, "haussier")]
-    # le sommet après le plus bas reste sous 80 : pas de BOS (cas de KEYS et GOOG en novembre 2026)
-    sans = piv[:4] + [P(15, 75, "haut")]
-    assert mr.bos_du_zigzag(sans, np.minimum(high, 75.0), low) == []
-    # jambe en cours, pas encore validée par le Zig Zag : le BOS compte dès que le prix passe 80
-    assert mr.bos_du_zigzag(piv[:4], high, low) == [(13, 15, "haussier")]
-    # distribution : creux sous le creux précédent, qui était plus haut que celui d'avant
-    piv_b = [P(0, 100, "bas"), P(5, 140, "haut"), P(8, 120, "bas"), P(10, 160, "haut"), P(15, 110, "bas")]
-    low_b = np.full(20, 130.0)
-    low_b[14], low_b[15] = 118.0, 110.0
-    assert mr.bos_du_zigzag(piv_b, np.full(20, 170.0), low_b) == [(14, 15, "baissier")]
+    high = np.array([100, 90, 80, 70, 65, 62, 70, 75, 80, 60, 45, 50, 63, 82, 84, 85, 70, 60, 55, 50.0])
+    low = high - 5
+    low[10] = 40.0
+    apres = mr.RangeTCT(a=piv[3], b=piv[4], milieu_atteint=17, validation=17, croisement_a=12, haut0=85, bas0=40,
+                        cotes={"bas": mr.Cote(touches=2, barres_touches=[10, 18])})       # 2e touche en bas : 18
+    assert mr.bos_du_range(apres, piv, high, low, "bas") == 13          # 1re bougie au-dessus de 80
+    # range d'avant le BOS : dernière jambe de la baisse (80 -> 40), validé par le même passage en haut
+    jambe = mr.RangeTCT(a=piv[2], b=piv[3], milieu_atteint=12, validation=12, croisement_a=9, haut0=80, bas0=40,
+                        cotes={"bas": mr.Cote(touches=2, barres_touches=[10, 18])})
+    assert mr.bos_du_range(jambe, piv, high, low, "bas") == 13
+    # le prix reste sous 80 jusqu'à la 2e touche en bas (cas de KEYS et GOOG en novembre 2026) : pas de BOS,
+    # même s'il passe 80 après la 2e touche
+    sans = np.minimum(high, 78.0)
+    sans[19] = 90.0
+    assert mr.bos_du_range(apres, piv[:4] + [P(15, 78, "haut")], sans, np.minimum(low, 73.0), "bas") is None
