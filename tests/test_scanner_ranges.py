@@ -231,9 +231,8 @@ def test_alerte_apres_forte_baisse():
     assert [m["actif"] for m in fortes] == ["ZEC/USDT"]
     titre, corps = sr.message_forte_baisse(fortes, veille=set(), lien="https://exemple/rapport")
     assert titre == "Après forte baisse : 1 modèle (dont 1 🆕)"
-    assert corps.startswith("🆕 ZEC (Zcash) · distribution · range : bas 18/10/26 → haut 21/10/26 · "
-                            "2e touche en haut le 29/10/26 · retour au 0,5 le ")
-    assert "baisse −38 %" in corps and "https://exemple/rapport" in corps
+    assert corps.split("\n")[0] == "• 🆕 ZEC (Zcash) · distribution · bas 18/10/26 → haut 21/10/26"
+    assert "https://exemple/rapport" in corps
     assert sr.message_forte_baisse([], set()) is None
     etat = sr.etat_suivant({}, [], MAINTENANT, ["a"], [sr.cle_range(zec)])
     assert etat["liste_forte_baisse"] == [sr.cle_range(zec)]
@@ -289,8 +288,9 @@ def test_note_dans_la_notification_meilleures_notes_en_haut():
     fortes = sr.modeles_forte_baisse(sr.modeles_en_cours([modele("KEYS", 1.0), modele("LITE", 4.0)]))
     titre, corps = sr.message_forte_baisse(fortes, veille=set())
     lignes = corps.split("\n")
-    assert lignes[0].startswith("🆕 LITE") and lignes[0].endswith("baisse −35 % · note 4/5")
-    assert lignes[1].startswith("🆕 KEYS") and lignes[1].endswith("note 1/5")
+    assert lignes[0].startswith("• 🆕 LITE") and lignes[0].endswith("· bas 22/06/26 · note 4/5")
+    assert " · distribution" not in lignes[0] and "retour" not in lignes[0]      # le bas, le haut et la note
+    assert lignes[1].startswith("• 🆕 KEYS") and lignes[1].endswith("note 1/5")
     assert "| 1/5 |" in sr.ligne_tableau(modele("KEYS", 1.0), "bas")
     assert "| — |" in sr.ligne_tableau(ligne(alerte=MAINTENANT, sens="bas"), "bas")
 
@@ -307,8 +307,8 @@ def test_notification_des_modeles_valides_par_un_bos():
     assert [m["actif"] for m in retenus] == ["SLB", "ZEC/USDT"]
     titre, corps = sr.message_bos(retenus, veille={sr.cle_range(zec)})
     assert titre == "Après BOS : 2 modèles (dont 1 🆕)"
-    assert corps.split("\n")[0].startswith("🆕 SLB") and corps.split("\n")[0].endswith("BOS le 13/11/26 · note 3/5")
-    assert "BOS le 02/12/26" in corps.split("\n")[1]
+    assert corps.split("\n")[0] == "• 🆕 SLB (Schlumberger) · haut 30/10/26 · bas 22/06/26 · note 3/5"
+    assert corps.split("\n")[1].startswith("• ZEC (ZEC) · distribution · ")
     etat = sr.etat_suivant({}, [], MAINTENANT, [], [], [sr.cle_range(avec)])
     assert etat["liste_bos"] == [sr.cle_range(avec)]
 

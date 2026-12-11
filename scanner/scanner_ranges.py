@@ -1044,8 +1044,17 @@ def modeles_bos(modeles: list[dict]) -> list[dict]:
     return out
 
 
+def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "") -> str:
+    """Ligne de notification (11/12/2026) : seulement le bas et le haut du range, et la note.
+    « • 🆕 ABT (Abbott Laboratories) · bas 28/10/26 → haut 05/11/26 · note 4/5 » ; « distribution »
+    seulement pour une distribution (les actions sont toujours en accumulation)."""
+    sens = " · distribution" if cote == "haut" else ""
+    return (f"• {nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}){sens} · "
+            f"{_range_txt(ln).replace('range : ', '')}{_note_txt(ln, cote)}")
+
+
 def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[str], titre: str, pied: str,
-                   detail, max_octets: int = 3700) -> Optional[tuple[str, str]]:
+                   max_octets: int = 3700) -> Optional[tuple[str, str]]:
     """Une ligne par modèle (2e touche + retour au 0,5, 3e touche attendue), meilleures notes en haut."""
     if not modeles:
         return None
@@ -1059,10 +1068,7 @@ def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[st
     for ln in sorted(modeles, key=ordre):
         cote = cote_modele(ln)
         nouveau = "🆕 " if cle_range(ln) not in veille else ""
-        al = _date(ln.get(f"{cote}_alerte_ts"))
-        lignes.append(f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
-                      f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)} · "
-                      f"retour au 0,5 le {al[:6]}{al[8:]} · {detail(ln, cote)}{_note_txt(ln, cote)}")
+        lignes.append(ligne_courte(ln, cote, nouveau))
     if lien:
         pied += f"\nRapport complet : {lien}"
     corps, gardees = "", 0
@@ -1080,21 +1086,17 @@ def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[st
 def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                          max_octets: int = 3700) -> Optional[tuple[str, str]]:
     """Notification « après forte baisse » (du 18/11 au 10/12/2026, remplacée par le BOS)."""
-    pied = (f"Après une baisse d'au moins {round(100 * mr.BAISSE_FORTE)} % : 2 touches d'un côté + retour au 0,5, "
-            "3e touche attendue (vue D). Note /5 : chance d'aller chercher la 3e touche dans le temps qui reste "
-            "(−1 si le 1/3 est dépassé), meilleures notes en haut.")
-    return _message_liste(fortes, veille, lien, "Après forte baisse", pied,
-                          lambda ln, cote: f"baisse −{round(100 * ln['forte_baisse'])} %", max_octets)
+    pied = (f"Après une baisse d'au moins {round(100 * mr.BAISSE_FORTE)} % : 2 touches + retour au 0,5, 3e touche "
+            "attendue (vue D). Note /5 : chance d'aller chercher la 3e touche à temps.")
+    return _message_liste(fortes, veille, lien, "Après forte baisse", pied, max_octets)
 
 
 def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                 max_octets: int = 3700) -> Optional[tuple[str, str]]:
     """Notification de la nuit (10/12/2026) : modèles validés par un BOS."""
-    pied = ("Range validé par un BOS (après le bas du range, le prix passe au-dessus du sommet d'avant ce bas, "
-            "pas forcément au premier point ; l'inverse pour une distribution) : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). Note /5 : chance "
-            "d'aller chercher la 3e touche dans le temps qui reste (−1 si le 1/3 est dépassé), meilleures notes en haut.")
-    return _message_liste(modeles, veille, lien, "Après BOS", pied,
-                          lambda ln, cote: f"BOS le {ln[f'bos_{sens_du_bos(cote)}_le']}", max_octets)
+    pied = ("Range validé par un BOS : 2 touches + retour au 0,5, 3e touche attendue (vue D). "
+            "Note /5 : chance d'aller chercher la 3e touche à temps.")
+    return _message_liste(modeles, veille, lien, "Après BOS", pied, max_octets)
 
 
 def ordre_d_envoi(messages: list) -> list:
