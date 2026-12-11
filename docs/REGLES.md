@@ -204,7 +204,7 @@ rapport indique où il a été trouvé.
 - **Forte baisse à partir de 20 %** (au lieu de 30 %) : du plus haut au plus bas de la baisse, sommets et
   creux de plus en plus bas sur le Zig Zag.
 
-## Changement du 10/12/2026 (essai)
+## Changement du 10/12/2026 (adopté le 11/12/2026)
 
 - **BOS obligatoire, à la place de la forte baisse, pour la notification.** Un modèle n'est envoyé que si son
   range est validé par un BOS :
@@ -222,3 +222,11 @@ rapport indique où il a été trouvé.
   Deutsche Bank). Cours Alpaca en dollars, traités comme les actions US (accumulations seulement) ; le
   graphique en euros peut un peu différer (change). Les 37 autres n'ont pas de source gratuite fiable
   (Stooq demande une clé qu'on n'a pas pu obtenir).
+
+## Changement du 11/12/2026
+
+- **Notification plus courte** : une puce par entreprise, avec seulement le bas et le haut du range (dates) et
+  la note, « distribution » ajouté quand c'en est une (cryptos), 🆕 pour les nouveaux.
+- **Couleur des bougies du Zig Zag** : verte ou rouge selon la clôture de la veille (règle du fondateur), pas
+  selon l'ouverture. Une bougie rouge peut donc clôturer en haut de son corps (ETN le 25/11/2026 : ouverture
+  en gap à 305,61, clôture à 317,81, −0,46 % sur la veille) : pour la mort d'un range, seule la clôture compte.
