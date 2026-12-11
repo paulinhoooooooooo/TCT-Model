@@ -1014,6 +1014,15 @@ def modeles_forte_baisse(modeles: list[dict]) -> list[dict]:
     return [ln for ln in modeles if ln["ut"] == "D" and pd.notna(ln.get("forte_baisse", np.nan))]
 
 
+def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "") -> str:
+    """Ligne de notification (11/12/2026) : seulement le bas et le haut du range, et la note.
+    « • 🆕 ABT (Abbott Laboratories) · bas 28/10/26 → haut 05/11/26 · note 4/5 » ; « distribution »
+    seulement pour une distribution (les actions sont toujours en accumulation)."""
+    sens = " · distribution" if cote == "haut" else ""
+    return (f"• {nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}){sens} · "
+            f"{_range_txt(ln).replace('range : ', '')}{_note_txt(ln, cote)}")
+
+
 def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                          max_octets: int = 3700) -> Optional[tuple[str, str]]:
     """Notification à part : modèles après une forte baisse (2e touche + retour au 0,5, 3e touche attendue)."""
@@ -1028,13 +1037,9 @@ def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien:
     for ln in sorted(fortes, key=ordre):
         cote = cote_modele(ln)
         nouveau = "🆕 " if cle_range(ln) not in veille else ""
-        lignes.append(f"{nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}) · "
-                      f"{mr.MODELE[cote]} · {_range_txt(ln)}{_touche2_txt(ln, cote)} · "
-                      f"retour au 0,5 le {_date(ln.get(f'{cote}_alerte_ts'))[:6]}{_date(ln.get(f'{cote}_alerte_ts'))[8:]} · "
-                      f"baisse −{round(100 * ln['forte_baisse'])} %{_note_txt(ln, cote)}")
-    pied = (f"Après une baisse d'au moins {round(100 * mr.BAISSE_FORTE)} % : 2 touches d'un côté + retour au 0,5, 3e touche attendue (vue D). "
-            "Note /5 : chance d'aller chercher la 3e touche dans le temps qui reste (−1 si le 1/3 est dépassé), "
-            "meilleures notes en haut.")
+        lignes.append(ligne_courte(ln, cote, nouveau))
+    pied = (f"Après une baisse d'au moins {round(100 * mr.BAISSE_FORTE)} % : 2 touches + retour au 0,5, 3e touche "
+            "attendue (vue D). Note /5 : chance d'aller chercher la 3e touche à temps.")
     if lien:
         pied += f"\nRapport complet : {lien}"
     corps, gardees = "", 0
