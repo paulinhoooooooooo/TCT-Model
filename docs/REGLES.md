@@ -336,17 +336,12 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     est le 16/11/26 ; le 29/10 n'est qu'une bougie qui touche, sans point du Zig Zag. La règle du temps
     (3e touche à l'heure) se mesure entre ces points.
 
-### Changement du 17/12/2026 : nouvelle note sur 5
+### Changement du 17/12/2026 : bonus de rendement dans la note
 
-17. **La note mesure d'abord la chance que le modèle aille au bout** (3e touche avec retour au 0,5, à l'heure),
-    puis le gain :
-    - **4,5 points** : 1 point par 10 % de chance d'aller au bout. La chance vient de l'essai sur
-      l'historique (18 194 modèles, 14 % vont au bout ; `comparer_vues.py --essai note`) : on part de la
-      chance « au hasard » d'atteindre la cible dans le temps qui reste, corrigée par ce qui s'est vraiment
-      passé (`scanner_ranges.AU_BOUT`). Dans le dernier quart du temps, la chance est multipliée par 0,7.
-      Les meilleurs cas de l'historique vont au bout environ 4 fois sur 10 : la note dépasse donc rarement 4.
-    - **+0,5 point** si le gain est intéressant : le range (d'une extrémité à l'autre) fait au moins
-      **2 fois le mouvement habituel** de l'actif sur la même vue (médiane des 20 dernières jambes du Zig Zag,
-      `scanner_ranges.GAIN_INTERESSANT`).
-    - Note arrondie au demi-point (« 2,5/5 »). Remplace l'ancienne note (cible proche + temps, −1 après la
-      moitié du temps).
+17. **La note reste celle du 01/12/2026** : chance d'aller chercher la 3e touche dans le temps qui reste
+    (écart 1re → 2e touche), selon la distance en % et la volatilité de l'actif, sur 5 ; un point de moins
+    quand la 3e touche ne peut plus arriver dans le 1/3 (espace temps 2/3 - 1/3).
+    - **+0,5 point si le range fait au moins 30 %** d'une extrémité à l'autre, quel que soit l'actif
+      (`scanner_ranges.GAIN_INTERESSANT`). La note va donc jusqu'à 5,5.
+    - Une note calée sur l'historique (4,5 points pour la chance d'aller au bout) a été essayée le même
+      jour puis abandonnée : on garde le calcul d'avant.

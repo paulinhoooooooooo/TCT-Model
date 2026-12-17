@@ -573,39 +573,7 @@ def chance_d_atteindre(cours: float, cible: float, cote: str, vol: float, bougie
     return float(math.erfc(abs(math.log(cible / cours)) / (vol * math.sqrt(bougies)) / math.sqrt(2)))
 
 
-# Note des modèles (17/12/2026). 4,5 points pour la chance que le modèle aille au bout : 3e touche à l'heure
-# (datée au point du Zig Zag), puis retour au 0,5 avant la mort du range. Cette chance a été mesurée sur
-# l'historique (comparer_vues.py --essai note : 535 actifs, 130 498 bougies de modèles en attente de leur
-# 3e touche) en fonction de la chance « au hasard » d'atteindre la cible dans le temps qui reste.
-# 1 point par tranche de 10 % (les meilleurs cas vont au bout un peu plus de 4 fois sur 10).
-AU_BOUT = ((0.007, 0.017), (0.034, 0.023), (0.074, 0.031), (0.125, 0.045), (0.175, 0.057), (0.225, 0.082),
-           (0.275, 0.088), (0.325, 0.101), (0.375, 0.125), (0.424, 0.139), (0.475, 0.165), (0.524, 0.169),
-           (0.574, 0.194), (0.624, 0.225), (0.674, 0.245), (0.724, 0.297), (0.774, 0.338), (0.823, 0.374),
-           (0.874, 0.413), (0.921, 0.433), (0.984, 0.433))   # (chance au hasard, part qui va au bout)
-FIN_DU_TEMPS, FACTEUR_FIN = 0.75, 0.7   # dernier quart du temps de la 3e touche : 30 % de chances en moins
-POINTS_AU_BOUT = 4.5
-GAIN_INTERESSANT = 2.0                  # + 0,5 si le range fait au moins 2 fois le mouvement habituel
-
-
-def chance_au_bout(chance: float, ecart: float, attente: float) -> float:
-    """Part des modèles qui sont allés au bout dans l'historique, pour une chance « au hasard » donnée."""
-    if any(isinstance(x, float) and math.isnan(x) for x in (chance, ecart, attente)):
-        return np.nan
-    p = float(np.interp(chance, [x for x, _ in AU_BOUT], [y for _, y in AU_BOUT]))
-    if ecart > 0 and attente / ecart > FIN_DU_TEMPS:
-        p *= FACTEUR_FIN
-    return p
-
-
-def mouvement_habituel(df: pd.DataFrame, n: int = mr.NB_MOUVEMENTS) -> float:
-    """Mouvement habituel de l'actif sur cette vue : médiane, en %, de ses n derniers mouvements du Zig Zag
-    (0,12 = 12 %)."""
-    if len(df) < 10:
-        return np.nan
-    p = mr.zigzag(df["high"].to_numpy(float), df["low"].to_numpy(float), df["close"].to_numpy(float),
-                  df["open"].to_numpy(float))
-    legs = [abs(p[i].prix / p[i - 1].prix - 1) for i in range(1, len(p))][-n:]
-    return float(np.median(legs)) if legs else np.nan
+GAIN_INTERESSANT = 0.30   # + 0,5 point quand le range fait au moins 30 % d'une extrémité à l'autre (17/12/2026)
 
 
 def gain_du_range(cote: str, haut: float, bas: float) -> float:
@@ -614,19 +582,20 @@ def gain_du_range(cote: str, haut: float, bas: float) -> float:
     return haut / bas - 1 if cote == "bas" else 1 - bas / haut
 
 
-def note_sur_5(chance: float, ecart: float, attente: float, gain: float = np.nan,
-               habituel: float = np.nan) -> float:
-    """Note du modèle sur 5, par demi-point (17/12/2026) : 4,5 points pour la chance d'aller au bout (1 point
-    par tranche de 10 %, chance_au_bout), + 0,5 si le gain d'une extrémité du range à l'autre fait au moins
-    2 fois le mouvement habituel de l'actif sur la même vue. Avant (01/12 → 17/12/2026) : 5 × la chance au
-    hasard d'atteindre la 3e touche, 1 point de moins après la moitié du temps."""
-    p = chance_au_bout(chance, ecart, attente)
-    if isinstance(p, float) and math.isnan(p):
+def note_sur_5(chance: float, ecart: float, attente: float, gain: float = np.nan) -> float:
+    """Note du modèle : la chance d'aller chercher la 3e touche dans le temps qui reste (jusqu'à l'écart
+    1re → 2e touche), sur 5 ; un point de moins quand la 3e touche ne peut plus arriver dans le 1/3 (la
+    prochaine bougie est déjà au-delà de la moitié de l'écart 1re → 2e) (01/12/2026). + 0,5 point si le
+    range fait au moins 30 % d'une extrémité à l'autre, quel que soit l'actif : note jusqu'à 5,5 (17/12/2026)."""
+    if any(isinstance(x, float) and math.isnan(x) for x in (chance, ecart, attente)):
         return np.nan
-    note = min(POINTS_AU_BOUT, 10 * p)
-    if gain > 0 and habituel > 0 and gain >= GAIN_INTERESSANT * habituel:
+    note = math.floor(5 * chance + 0.5)
+    if attente + 1 > ecart / 2:
+        note -= 1
+    note = float(max(0, min(5, note)))
+    if gain >= GAIN_INTERESSANT:
         note += 0.5
-    return float(max(0.0, min(5.0, math.floor(note * 2 + 0.5) / 2)))
+    return note
 
 
 def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
@@ -664,8 +633,6 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         "mouvement_fois": mv.fois if mv else np.nan,
     })
     vol = volatilite(df)
-    habituel = mouvement_habituel(df)
-    ligne["mouvement_habituel"] = habituel
     for cote in mr.COTES:
         s: mr.Cote = rng.cotes[cote]
         seuil = s.seuil or mr.Seuil()
@@ -687,8 +654,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_chance_3e"] = chance
         gain = gain_du_range(cote, rng.haut, rng.bas)
         ligne[f"{cote}_gain"] = gain
-        ligne[f"{cote}_au_bout"] = chance_au_bout(chance, e, a) if attend else np.nan
-        ligne[f"{cote}_note"] = note_sur_5(chance, e, a, gain, habituel) if attend else np.nan
+        ligne[f"{cote}_note"] = note_sur_5(chance, e, a, gain) if attend else np.nan
         b3 = barre_extreme_apres(df["high"].values, df["low"].values, s.complet, (rng.haut + rng.bas) / 2, cote)
         ligne[f"{cote}_complet_le"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         ligne[f"{cote}_retour_milieu"] = s.arme
