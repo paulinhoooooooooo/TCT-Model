@@ -309,3 +309,5 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
       (`methode_simple.MEME_SOMMET`) : un seul range.
     - Le même range retrouvé sur une vue plus haute (même creux, même sommet) reste affiché une seule fois.
     - Essai local sur 28 actions : 36 modèles au lieu de 23.
+    - Deux ranges partis de points différents qui finissent avec le même haut et le même bas (après
+      décalage) s'affichent tous les deux (choix du 17/12/2026 ; EXC, ECHO, MPWR, PANW).
