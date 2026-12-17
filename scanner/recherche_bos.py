@@ -216,7 +216,7 @@ def series(actions: list[str], cryptos: list[str], maintenant: pd.Timestamp) -> 
         http = sr.http_du_fil()
         for i in range(0, len(actions), 100):
             brut = ap.alpaca_query(http, "bars", actions[i:i + 100], {"timeframe": "1Day", "start": sr.DEBUT_JOUR_ACTIONS,
-                                                                       "adjustment": "all"})
+                                                                       "adjustment": sr.AJUSTEMENT})
             out.update({s: sr.journalier_actions(rows) for s, rows in brut.items() if rows})
             print(f"Actions : {min(i + 100, len(actions))}/{len(actions)}", flush=True)
     hb = sr.http_binance()

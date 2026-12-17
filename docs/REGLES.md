@@ -321,3 +321,11 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     du bon côté du 0,5 ; la liquidité était déjà limitée au quart.
     - Exemple : ECHO 3D, range 79,60 – 100,90, quart du bas à 84,93. La zone de demande 79,60 – 86,58
       dépasse le quart : la cible de la 3e touche devient le bas (79,60), la note passe de 4/5 à 2/5.
+
+### Correction du 17/12/2026 : cours comme sur TradingView
+
+15. **Cours des actions ajustés des divisions seulement, pas des dividendes** (`scanner_ranges.AJUSTEMENT`),
+    comme le graphique TradingView par défaut. Avant, Alpaca ajustait aussi les dividendes et distributions :
+    sur SKYD (distribution du 14/10/26), tous les cours d'avant étaient multipliés par 0,76 ; le bas du
+    07/10/26 tombait à 6,60 au lieu de 8,65, et la notification montrait un faux range « bas 07/10/26 →
+    haut 14/10/26 ».

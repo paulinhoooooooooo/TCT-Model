@@ -57,6 +57,10 @@ UTS = ("D",)                   # W retiré le 11/11/2026, 4h retiré le 02/12/20
 MINUTES = {"4h": 240, "1h": 60, "30m": 30, "15m": 15, "5m": 5}
 DEBUT_JOUR_ACTIONS = "2016-01-01"
 DEBUT_JOUR_CRYPTO = "2021-01-01"
+# Cours Alpaca ajustés des divisions d'actions seulement, pas des dividendes (17/12/2026), comme le
+# graphique TradingView par défaut. Avant : "all" ; SKYD (distribution du 14/10/26) avait tous ses cours
+# d'avant multipliés par 0,76 : bas du 07/10/26 à 6,60 au lieu de 8,65, d'où un faux range.
+AJUSTEMENT = "split"
 HISTO_4H_JOURS = 200       # profondeur de l'historique 4 heures (≈ 270 bougies 4h pour une action)
 HISTO_4H_CRYPTO = 365      # la crypto tient en une seule requête groupée
 TRAVAILLEURS = 4           # téléchargements en parallèle (débit Alpaca partagé : 200 requêtes / min)
@@ -384,7 +388,7 @@ class Actif:
         if self.crypto:
             df = _cadre(binance_klines(http_binance(), self.symbole, "5m", d, f))
         else:
-            rows = ap.alpaca_query(self.http, "bars", [self.symbole], {**params, "adjustment": "all"})
+            rows = ap.alpaca_query(self.http, "bars", [self.symbole], {**params, "adjustment": AJUSTEMENT})
             df = seance_actions(_cadre(rows.get(self.symbole, [])))
         self._cinq.append(("5m-brut", d, f, df))
         return df[(df["t"] >= debut) & (df["t"] < fin)]
@@ -437,13 +441,13 @@ def charger_actifs(actions: list[str], cryptos: list[str], maintenant: pd.Timest
     for i in range(0, len(actions), lot):
         paquet = actions[i:i + lot]
         brut = ap.alpaca_query(http, "bars", paquet, {"timeframe": "1Day", "start": DEBUT_JOUR_ACTIONS,
-                                                      "adjustment": "all"})
+                                                      "adjustment": AJUSTEMENT})
         jours.update({s: journalier_actions(rows) for s, rows in brut.items() if rows})
         print(f"Cours journaliers des actions : {min(i + lot, len(actions))}/{len(actions)}", flush=True)
 
     def quatre_heures(paquet: list[str]) -> dict[str, pd.DataFrame]:
         brut = ap.alpaca_query(http_du_fil(), "bars", paquet, {"timeframe": "30Min", "start": debut_4h,
-                                                               "adjustment": "all"})
+                                                               "adjustment": AJUSTEMENT})
         return {s: agreger(seance_actions(_cadre(rows)), 240, actions=True) for s, rows in brut.items()}
 
     h4s: dict[str, pd.DataFrame] = {}
