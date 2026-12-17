@@ -230,3 +230,34 @@ rapport indique où il a été trouvé.
 - **Couleur des bougies du Zig Zag** : verte ou rouge selon la clôture de la veille (règle du fondateur), pas
   selon l'ouverture. Une bougie rouge peut donc clôturer en haut de son corps (ETN le 25/11/2026 : ouverture
   en gap à 305,61, clôture à 317,81, −0,46 % sur la veille) : pour la mort d'un range, seule la clôture compte.
+
+## Changement du 17/12/2026 : méthode sans BOS
+
+La notification ne contient plus que les modèles de cette méthode (`scanner/methode_simple.py`). Les
+ranges des anciennes règles restent dans le rapport et dans `ranges.csv`.
+
+1. **Baisse (ou hausse) de plus de 10 %** depuis le point le plus haut (ou le plus bas), pas forcément en un
+   seul trait du Zig Zag : depuis l'extrême opposé atteint depuis la dernière fois que le prix était à ce
+   niveau (250 bougies D au plus).
+2. **Range** : du premier creux le plus bas de la baisse, là où le prix rebondit (même sans BOS), jusqu'au
+   sommet de ce rebond (point suivant du Zig Zag D). Pour une hausse : du sommet le plus haut au creux du
+   repli.
+3. **Retour au 0,5** obligatoire sur le repli qui suit le rebond. Si le prix repart au-delà du rebond sans
+   être revenu au 0,5, il n'y a pas de range.
+4. **Vue** : on part du D et on monte (2D, 3D, 5D, W, M) tant que le premier range reste visible sur le Zig
+   Zag de la vue (le bas, le sommet du rebond juste après, puis un nouveau creux : 2 bougies de suite dans
+   un sens, 2 dans l'autre, puis encore 2 dans le premier sens). À la première vue où il disparaît, on reste
+   sur celle d'en dessous, même s'il réapparaît plus haut. Exemple : UI, bas du 09/06/26 (539,97), rebond du
+   15/06/26 (608,11), après −51 % depuis le 21/04/26 : perdu en 2D, la vue est D.
+   - Bougies 2D, 3D, 5D : séances de suite comptées depuis la 1re séance de l'historique (actions), jours
+     calendaires depuis le 01/01/1970 (cryptos). Le découpage de TradingView peut être décalé d'un jour.
+5. **Suite du range** sur cette vue : règles habituelles (touches avec retour au 0,5, 2e touche égale ou
+   au-delà de la 1re, décalage à la 2e touche, 3e touche = modèle complet de ce côté, l'autre côté reste
+   suivi).
+6. **Mort du range** (toutes les règles) : quand le **corps** d'une bougie (ouverture ou clôture) sort de la
+   déviation (-0,3 / 1,3). Une mèche au-delà ne tue pas le range (AOS en W, semaine du 21/07/25 : mèche à
+   74,81 au-dessus de la déviation 72,19, corps dedans). DE en D le 25/11/26 : ouverture à 588, sous la
+   déviation 603,14 : range mort, même si la clôture (641,02) revient dans le range.
+7. **Notification** : « Baisse/hausse de 10 % », une puce par modèle, avec la vue quand ce n'est pas le D
+   (« · vue W »), le bas et le haut du range, la note. Actions : accumulations seulement ; cryptos : les deux.
+   État : `liste_methode` dans `etat_ranges.json` (pour les 🆕).

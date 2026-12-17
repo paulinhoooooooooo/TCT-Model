@@ -29,7 +29,8 @@ Range
   * Une fois validé, le range est gardé jusqu'à sa mort : les petits mouvements intérieurs ne créent
     pas de nouveau range. Après sa mort, on attend le gros mouvement suivant.
   * Zone de déviation : entre 0 et -0,3 (au-dessus du haut) et entre 1 et 1,3 (sous le bas). Une
-    clôture au-delà de -0,3 ou de 1,3 tue le range. Tant que le prix est en déviation, le range ne bouge
+    bougie qui ouvre ou clôture au-delà de -0,3 ou de 1,3 tue le range (17/12/2026 ; avant : la clôture
+    seulement) ; une mèche au-delà ne le tue pas. Tant que le prix est en déviation, le range ne bouge
     pas ; quand une bougie clôture de nouveau dans le range, le haut (ou le bas) est étendu au point
     extrême atteint pendant la déviation et tous les niveaux sont recalculés.
 
@@ -69,6 +70,7 @@ import pandas as pd
 from zigzag import Pivot, zigzag
 
 EXTENSION = 0.3          # niveaux -0,3 et 1,3
+MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture ou clôture) sort de la déviation
 LIMITE_LIQUIDITE = 0.25  # le niveau de liquidité doit être entre 0 et 0,25 (ou 0,75 et 1)
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
 TOUCHES_ALERTE = 2       # alerte à la 2e touche suivie d'un retour au milieu
@@ -86,6 +88,9 @@ CASCADES = {
     "D": ["D", "4h", "1h", "30m", "15m", "5m"],
     "4h": ["4h", "1h", "30m", "15m", "5m"],
 }
+# vues de la méthode du 17/12/2026 : zones et liquidité cherchées à partir du D
+CASCADES.update({ut: ["D", "4h", "1h", "30m", "15m", "5m"] for ut in ("2D", "3D", "5D")})
+CASCADES["M"] = ["W", "D", "4h", "1h", "30m", "15m", "5m"]
 COTES = ("haut", "bas")
 MODELE = {"haut": "distribution", "bas": "accumulation"}
 
@@ -503,8 +508,11 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     decale = {"haut": False, "bas": False}           # le côté a déjà été décalé (une fois au plus)
     for i in range(rng.milieu_atteint + 1, len(c)):
         hauteur = haut - bas
-        if c[i] > haut + EXTENSION * hauteur or c[i] < bas - EXTENSION * hauteur:
-            mort, sens = i, ("haut" if c[i] > haut else "bas")
+        # Mort (17/12/2026) : le corps de la bougie (ouverture ou clôture) sort de la déviation ; une simple
+        # mèche au-delà de -0,3 (ou 1,3) ne tue pas le range. Avant : la clôture seulement.
+        corps_haut, corps_bas = (max(o[i], c[i]), min(o[i], c[i])) if MORT_SUR_CORPS else (c[i], c[i])
+        if corps_haut > haut + EXTENSION * hauteur or corps_bas < bas - EXTENSION * hauteur:
+            mort, sens = i, ("haut" if corps_haut > haut + EXTENSION * hauteur else "bas")
             ev.append({"type": "mort", "barre": i, "cote": sens})
             break
         if h[i] > haut and (deviation["haut"] is None or h[i] > deviation["haut"][0]):

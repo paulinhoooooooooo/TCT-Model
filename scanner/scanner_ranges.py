@@ -45,6 +45,7 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import methode_simple as ms  # noqa: E402
 import modeles_range as mr  # noqa: E402
 import notifier  # noqa: E402
 import alpaca as ap  # noqa: E402
@@ -356,6 +357,10 @@ class Actif:
         if ut not in self._series:
             if ut == "W":
                 df = hebdomadaire(self.jour, not self.crypto)
+            elif ut in ms.JOURS_VUE:                 # 2D, 3D, 5D (méthode du 17/12/2026)
+                df = ms.bougies_n_jours(self.jour, ms.JOURS_VUE[ut], self.crypto)
+            elif ut == "M":
+                df = ms.bougies_mois(self.jour, self.crypto, NY)
             elif ut == "D":
                 df = self.jour
             else:
@@ -496,7 +501,7 @@ def _quand(df: pd.DataFrame, barre: int, ut: str, crypto: bool) -> str:
     if ut == "W":
         t = t.tz_convert("UTC" if crypto else NY)
         return t.strftime("sem. %d/%m/%y")
-    if ut == "D":
+    if ut in ("D", "2D", "3D", "5D", "M"):
         return t.tz_convert("UTC" if crypto else NY).strftime("%d/%m/%y")
     return t.tz_convert("UTC" if crypto else NY).strftime("%d/%m/%y %Hh%M")
 
@@ -645,8 +650,9 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
 
 
 def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable[str] = UTS,
-                   mouvement_min: Optional[float] = mr.MOUVEMENT_MIN) -> list[dict]:
-    """Ranges vivants (et morts récemment) de l'actif, avec leurs touches, sur chaque unité de temps."""
+                   mouvement_min: Optional[float] = mr.MOUVEMENT_MIN, methode: bool = True) -> list[dict]:
+    """Ranges vivants (et morts récemment) de l'actif, avec leurs touches, sur chaque unité de temps ;
+    plus les ranges de la méthode du 17/12/2026 (sans BOS), chacun sur sa vue (D, 2D, 3D, 5D, W ou M)."""
     lignes = []
     limite = actif.maintenant - pd.Timedelta(days=recent_jours)
     for ut in uts:
@@ -678,6 +684,38 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
                     j = mr.bos_du_range(rng, pivots, h, l, cote)
                     ln[f"bos_{sens}_le"] = _quand(df, j, ut, actif.crypto) if j is not None else ""
                 lignes.append(ln)
+    if methode:
+        lignes += ranges_de_la_methode(actif, limite)
+    return lignes
+
+
+def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp) -> list[dict]:
+    """Méthode du 17/12/2026 (sans BOS, methode_simple.py) : baisse (ou hausse) de plus de 10 %, range du
+    point le plus bas (ou haut) au rebond, validé au retour au 0,5, suivi sur la vue la plus haute où il
+    reste visible. Vivants, ou morts depuis moins de `limite`."""
+    series = {ut: actif.serie(ut) for ut in ms.VUES}
+
+    def seuils_vue(ut, df):
+        def seuils(rng: mr.RangeTCT):
+            if rng.mort is not None and df.at[rng.mort, "end"] < limite:
+                return None
+            return mr.seuils_du_range(rng, df, ut, actif.barres)
+        return seuils
+
+    def recalcul_vue(ut, df):
+        def recalcul(cote, barre_extreme, barre_milieu, haut, bas):
+            return mr.seuil_cote(df, ut, actif.barres, cote, barre_extreme, barre_milieu, haut, bas)
+        return recalcul
+
+    lignes = []
+    for ut, rng, ampleur in ms.ranges_methode(series, seuils_vue, recalcul_vue):
+        df = series[ut]
+        if rng.vivant or df.at[rng.mort, "end"] >= limite:
+            ln = decrire(actif, ut, df, rng)
+            ln["forte_baisse"] = np.nan
+            ln["bos_haussier_le"] = ln["bos_baissier_le"] = ""
+            ln["mouvement_10"] = ampleur              # baisse (ou hausse) avant le range : 0,13 = 13 %
+            lignes.append(ln)
     return lignes
 
 
@@ -738,7 +776,8 @@ def _d(ln: dict, cote: str) -> str:
     return f" ({quand})" if isinstance(quand, str) and quand else ""
 
 
-TYPES_RANGE = {"apres": "après gros mouvement", "jambe": "dernière jambe d'un gros mouvement",
+TYPES_RANGE = {"baisse": "après une baisse de plus de 10 %", "hausse": "après une hausse de plus de 10 %",
+               "apres": "après gros mouvement", "jambe": "dernière jambe d'un gros mouvement",
                "apres+jambe": "après un gros mouvement et dernière jambe du suivant", "": "range"}
 
 
@@ -819,7 +858,7 @@ ENTETE = ("| Actif | UT | Modèle | Touches | Note | Alerte | Haut (0) | Milieu 
 
 
 def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp, n_actifs: int,
-            erreurs: list[str], recent_jours: int = JOURS_ALERTE) -> str:
+            erreurs: list[str], recent_jours: int = JOURS_ALERTE, methode: Optional[list[dict]] = None) -> str:
     vivants = [ln for ln in lignes if ln["vivant"]]
     a_signaler = alertes(lignes, maintenant, recent_jours)
     ids_nouvelles = {a["id"] for a in nouvelles}
@@ -845,9 +884,17 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
         "",
         f"> {AVERTISSEMENT}",
         "",
-        f"## 🔔 Alertes : 2 touches + retour au milieu ({recent_jours} derniers jours)",
+        "## 📲 Notification : méthode du 17/12/2026 (sans BOS)",
+        "",
+        "_Baisse (ou hausse) de plus de 10 %, range du point le plus bas (ou haut) au rebond, validé au retour "
+        "au 0,5 ; vue la plus haute (D, 2D, 3D, 5D, W, M) où le range reste visible ; 2 touches + retour au "
+        "0,5, 3e touche attendue. Les tableaux suivants gardent aussi les ranges des anciennes règles._",
         "",
     ]
+    methode = sorted(methode or [], key=lambda ln: (-(_note(ln, cote_modele(ln)) if not math.isnan(
+        _note(ln, cote_modele(ln))) else -1), ln["actif"]))
+    out += ([ENTETE] + [ligne_tableau(ln, cote_modele(ln)) for ln in methode] if methode else ["Aucun."])
+    out += ["", f"## 🔔 Alertes : 2 touches + retour au milieu ({recent_jours} derniers jours)", ""]
     if a_signaler:
         out += [ENTETE] + [ligne_tableau(a, a["cote"]) + (" 🆕" if a["id"] in ids_nouvelles else "")
                            for a in a_signaler]
@@ -1049,6 +1096,8 @@ def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "") -> str:
     « • 🆕 ABT (Abbott Laboratories) · bas 28/10/26 → haut 05/11/26 · note 4/5 » ; « distribution »
     seulement pour une distribution (les actions sont toujours en accumulation)."""
     sens = " · distribution" if cote == "haut" else ""
+    if ln.get("ut") not in (None, "D"):
+        sens += f" · vue {ln['ut']}"                 # méthode du 17/12/2026 : la vue du range
     return (f"• {nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}){sens} · "
             f"{_range_txt(ln).replace('range : ', '')}{_note_txt(ln, cote)}")
 
@@ -1091,6 +1140,20 @@ def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien:
     return _message_liste(fortes, veille, lien, "Après forte baisse", pied, max_octets)
 
 
+def modeles_methode(modeles: list[dict]) -> list[dict]:
+    """Modèles en cours de la méthode du 17/12/2026 (sans BOS), toutes vues."""
+    return [ln for ln in modeles if ln.get("type_range") in ms.TYPES.values()]
+
+
+def message_methode(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
+                    max_octets: int = 3700) -> Optional[tuple[str, str]]:
+    """Notification de la nuit (17/12/2026) : modèles de la méthode sans BOS."""
+    pied = ("Après une baisse (ou une hausse) de plus de 10 %, sans BOS : range du point le plus bas (ou haut) "
+            "au rebond, 2 touches + retour au 0,5, 3e touche attendue. Vue : la plus haute où le range reste "
+            "visible. Note /5 : chance d'aller chercher la 3e touche à temps.")
+    return _message_liste(modeles, veille, lien, "Baisse/hausse de 10 %", pied, max_octets)
+
+
 def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                 max_octets: int = 3700) -> Optional[tuple[str, str]]:
     """Notification de la nuit (10/12/2026) : modèles validés par un BOS."""
@@ -1121,7 +1184,7 @@ def nouvelles_alertes(alertes_recentes: list[dict], etat: dict) -> list[dict]:
 
 def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
                  liste: Optional[list[str]] = None, liste_forte_baisse: Optional[list[str]] = None,
-                 liste_bos: Optional[list[str]] = None) -> dict:
+                 liste_bos: Optional[list[str]] = None, liste_methode: Optional[list[str]] = None) -> dict:
     garde = maintenant - pd.Timedelta(days=GARDE_ALERTES)
     memo = {k: v for k, v in (etat.get("alertes_envoyees") or {}).items() if pd.Timestamp(v, tz="UTC") >= garde}
     for a in envoyees:
@@ -1130,7 +1193,9 @@ def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
             "liste": sorted(liste) if liste is not None else etat.get("liste", []),
             "liste_forte_baisse": (sorted(liste_forte_baisse) if liste_forte_baisse is not None
                                    else etat.get("liste_forte_baisse", [])),
-            "liste_bos": sorted(liste_bos) if liste_bos is not None else etat.get("liste_bos", [])}
+            "liste_bos": sorted(liste_bos) if liste_bos is not None else etat.get("liste_bos", []),
+            "liste_methode": (sorted(liste_methode) if liste_methode is not None
+                              else etat.get("liste_methode", []))}
 
 
 # =============================================================================
@@ -1192,19 +1257,21 @@ def main(argv: Optional[list[str]] = None) -> int:
     etat = lire_etat(args.etat)
     nouvelles = nouvelles_alertes(recentes, etat)
     args.sortie.mkdir(parents=True, exist_ok=True)
+    modeles = modeles_en_cours(lignes)
+    methode = modeles_methode(modeles)
     (args.sortie / "rapport_ranges.md").write_text(
-        rapport(lignes, nouvelles, maintenant, len(actifs), erreurs, args.jours), encoding="utf-8")
+        rapport(lignes, nouvelles, maintenant, len(actifs), erreurs, args.jours, methode), encoding="utf-8")
     cols = [c for c in (lignes[0].keys() if lignes else []) if not c.endswith("_ts")]
     pd.DataFrame(lignes, columns=cols or None).to_csv(args.sortie / "ranges.csv", index=False)
-    # Notification de la nuit (depuis le 10/12/2026) : seulement les modèles validés par un BOS (avant :
-    # après une forte baisse). Les autres restent dans le rapport ; rien n'est envoyé s'il n'y en a pas.
-    modeles = modeles_en_cours(lignes)
+    # Notification de la nuit (depuis le 17/12/2026) : seulement les modèles de la méthode sans BOS (baisse
+    # ou hausse de plus de 10 %, vue la plus haute). Avant : BOS (10/12), forte baisse (18/11). Les autres
+    # restent dans le rapport ; rien n'est envoyé s'il n'y en a pas.
     fortes = modeles_forte_baisse(modeles)
     avec_bos = modeles_bos(modeles)
-    m_bos = message_bos(avec_bos, set(etat.get("liste_bos") or []), args.lien)
-    a_envoyer = [m_bos] if m_bos else []
+    m_methode = message_methode(methode, set(etat.get("liste_methode") or []), args.lien)
+    a_envoyer = [m_methode] if m_methode else []
     (args.sortie / "notification.md").write_text(
-        "\n\n".join(f"# {t}\n\n{m}" for t, m in a_envoyer) or "Aucun modèle validé par un BOS : pas de notification.",
+        "\n\n".join(f"# {t}\n\n{m}" for t, m in a_envoyer) or "Aucun modèle (méthode du 17/12/2026) : pas de notification.",
         encoding="utf-8")
     envoye = True
     if args.notifier:
@@ -1219,8 +1286,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     liste = [cle_range(ln) for ln in modeles] if envoye else None
     liste_fb = [cle_range(ln) for ln in fortes] if envoye else None
     liste_bos = [cle_range(ln) for ln in avec_bos] if envoye else None
+    liste_methode = [cle_range(ln) for ln in methode] if envoye else None
     (args.sortie / "etat_ranges.json").write_text(
-        json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb, liste_bos),
+        json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb, liste_bos,
+                                liste_methode),
                    ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(recentes)} alerte(s) récente(s), {len(nouvelles)} nouvelle(s) ; rapport : "
           f"{args.sortie / 'rapport_ranges.md'}")

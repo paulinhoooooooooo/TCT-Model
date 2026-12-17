@@ -1,6 +1,7 @@
 # Scanner des ranges (modèles TCT d'accumulation / distribution), chaque nuit.
 # - S&P 500, Euro Stoxx 50 coté à New York (13 sociétés) + 20 premières cryptos, ranges en D (règles : docs/REGLES.md).
-# - Notification ntfy seulement pour les modèles validés par un BOS (vue D) ; rien sinon.
+# - Notification ntfy seulement pour les modèles de la méthode sans BOS (17/12/2026 : baisse ou hausse de
+#   plus de 10 %, vue la plus haute D/2D/3D/5D/W/M) ; rien sinon.
 # - Rapport déposé sur la branche « ranges-rapport » (rapport_ranges.md, ranges.csv, etat_ranges.json) ;
 #   l'état y garde les alertes déjà envoyées, pour ne jamais envoyer deux fois la même.
 # Secrets à créer dans GitHub (Settings → Secrets and variables → Actions) :

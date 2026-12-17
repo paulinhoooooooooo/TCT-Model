@@ -1,0 +1,112 @@
+"""Méthode du 17/12/2026 (sans BOS) : baisse ou hausse de plus de 10 %, rebond, retour au 0,5, vue."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import methode_simple as ms
+import modeles_range as mr
+import scanner_ranges as sr
+from zigzag import zigzag
+
+MAINTENANT = pd.Timestamp("2026-12-17 06:00", tz="UTC")
+
+
+def barres(closes, meche=0.2, debut="2026-01-05"):
+    """Bougies D à partir des clôtures : ouverture = clôture précédente, mèches de `meche`."""
+    c = np.asarray(closes, float)
+    o = np.r_[c[0], c[:-1]]
+    start = pd.date_range(debut, periods=len(c), freq="D", tz="UTC")
+    return pd.DataFrame({"start": start, "end": start + pd.Timedelta(days=1), "open": o, "close": c,
+                         "high": np.maximum(o, c) + meche, "low": np.minimum(o, c) - meche})
+
+
+# Baisse de 120 à 100 (−17 %), rebond à 110, retour au 0,5 (105)
+BAISSE = [120, 118, 116, 114, 112, 110, 108, 106, 104, 102, 100]
+REBOND = [102, 104, 106, 108, 110]
+RETOUR = [108, 106, 104.5]
+
+
+def test_range_apres_une_baisse_de_plus_de_10_pourcent():
+    df = barres([125, 124] + BAISSE + REBOND + RETOUR + [106, 108])
+    piv = zigzag(df.high, df.low, df.close, df.open)
+    (bas, rebond, depart, baisse) = ms.candidats(df, piv)[0]
+    assert (bas.type, bas.prix) == ("bas", pytest.approx(99.8))
+    assert depart == (0, pytest.approx(125.2))
+    assert (rebond.type, rebond.prix) == ("haut", pytest.approx(110.2))
+    assert baisse == pytest.approx(1 - 99.8 / 125.2)                  # depuis le plus haut de la baisse
+
+
+def test_pas_de_range_sans_retour_au_0_5():
+    # le prix repart au-delà du rebond sans être revenu à 105 : pas de range (le haut ne monte pas avec lui)
+    df = barres([125, 124] + BAISSE + REBOND + [108, 107, 109, 111, 113, 115])
+    piv = zigzag(df.high, df.low, df.close, df.open)
+    assert [c for c in ms.candidats(df, piv) if c[0].type == "bas"] == []
+
+
+def test_pas_de_range_apres_une_petite_baisse():
+    # 106 -> 100 : −6 %, sous les 10 %
+    df = barres([106, 105, 104, 103, 102, 101, 100] + REBOND + RETOUR + [106, 108])
+    piv = zigzag(df.high, df.low, df.close, df.open)
+    assert [c for c in ms.candidats(df, piv) if c[0].type == "bas"] == []
+
+
+def test_vue_la_plus_haute_ou_le_range_reste_visible():
+    from zigzag import Pivot
+    a, b = Pivot(10, 100.0, "bas", 12), Pivot(14, 110.0, "haut", 16)
+    vu = [Pivot(1, 120.0, "haut", 2), Pivot(5, 100.0, "bas", 6), Pivot(7, 110.0, "haut", 8), Pivot(9, 104.0, "bas", 10)]
+    perdu = [Pivot(1, 120.0, "haut", 2), Pivot(5, 100.0, "bas", 6), Pivot(9, 125.0, "haut", 10)]
+    series = {ut: pd.DataFrame({"x": range(20)}) for ut in ms.VUES}
+    # visible en 2D et 3D, perdu en 5D : on reste en 3D même s'il réapparaît en W (règle de l'UI)
+    pivots = {"D": [a, b], "2D": vu, "3D": vu, "5D": perdu, "W": vu, "M": vu}
+    ut, a3, b3 = ms.choisir_vue(series, pivots, a, b)
+    assert ut == "3D" and (a3.barre, b3.barre) == (5, 7)
+    # il faut aussi le point suivant (2 bougies de suite à nouveau dans le premier sens)
+    pivots["2D"] = vu[:3]
+    assert ms.choisir_vue(series, pivots, a, b)[0] == "D"
+
+
+def test_bougies_de_2_jours_et_du_mois():
+    jour = barres([10, 11, 12, 13, 14], debut="2026-11-29")      # 29/11 -> 03/12
+    deux = ms.bougies_n_jours(jour, 2, crypto=False)
+    assert list(deux["open"]) == [10, 11, 13] and list(deux["close"]) == [11, 13, 14]
+    assert deux["end"].iloc[-1] > jour["end"].iloc[-1]          # 3e bougie : un seul jour, pas terminée
+    assert len(sr.terminees(deux, jour["end"].iloc[-1])) == 2
+    mois = ms.bougies_mois(jour, crypto=True)
+    assert list(mois["close"]) == [11, 14]                        # novembre, puis décembre (en cours)
+    assert mois["end"].iloc[0] == pd.Timestamp("2026-12-01", tz="UTC")
+    assert mois["end"].iloc[1] == pd.Timestamp("2027-01-01", tz="UTC")
+
+
+def test_range_mort_quand_le_corps_sort_de_la_deviation():
+    # range 100 - 110, déviation basse à 97 : une ouverture à 96 tue le range même si la clôture revient
+    df = barres([125, 124] + BAISSE + REBOND + RETOUR + [103])
+    o, h, l, c = (df[k].to_numpy(float).copy() for k in ("open", "high", "low", "close"))
+    o[-1], l[-1], c[-1] = 96.0, 95.8, 103.0
+    piv = zigzag(h, l, c, o)
+    bas = next(p for p in piv if p.type == "bas" and p.prix < 100)
+    reb = next(p for p in piv if p.type == "haut" and p.barre > bas.barre)
+    df2 = df.assign(open=o, low=l, close=c)
+    rng = ms.range_sur_vue(df2, piv, bas, reb, "baisse")
+    assert rng is not None and rng.mort == len(df) - 1 and rng.sens_mort == "bas"
+    # mèche à 95,8 seulement (ouverture et clôture dans la déviation) : le range vit
+    o[-1] = 99.0
+    rng = ms.range_sur_vue(df.assign(open=o, low=l, close=c), piv, bas, reb, "baisse")
+    assert rng is not None and rng.vivant
+
+
+def test_notification_de_la_methode_avec_la_vue():
+    base = {"actif": "AOS", "nom": "A. O. Smith", "classe": "action", "ut": "W", "type_range": "baisse",
+            "vivant": True, "taille": 0.3, "range_premier": "bas", "range_bas_date": "sem. 07/04/25",
+            "range_haut_date": "sem. 12/05/25", "haut_touches": 3, "bas_touches": 2, "bas_retour_milieu": True,
+            "haut_retour_milieu": False, "bas_alerte_ts": MAINTENANT, "haut_alerte_ts": None, "bas_note": 2.0,
+            "debut_impulsion": "2025-04-07", "fin_impulsion": "2025-05-12"}
+    vieux = dict(base, actif="SLB", nom="Schlumberger", ut="D", type_range="jambe")
+    retenus = sr.modeles_methode(sr.modeles_en_cours([base, vieux]))
+    assert [m["actif"] for m in retenus] == ["AOS"]
+    titre, corps = sr.message_methode(retenus)
+    assert titre == "Baisse/hausse de 10 % : 1 modèle (dont 1 🆕)"
+    assert corps.split("\n")[0] == "• 🆕 AOS (A. O. Smith) · vue W · bas sem. 07/04/25 → haut sem. 12/05/25 · note 2/5"
+    etat = sr.etat_suivant({}, [], MAINTENANT, [], [], [], [sr.cle_range(base)])
+    assert etat["liste_methode"] == [sr.cle_range(base)]
+    assert sr._type(base) == "après une baisse de plus de 10 %"

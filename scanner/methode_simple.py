@@ -1,0 +1,232 @@
+# -*- coding: utf-8 -*-
+"""
+methode_simple.py — Ranges de la méthode du 17/12/2026 (sans BOS)
+==================================================================
+
+Règles de l'utilisateur (voir docs/REGLES.md, « Changement du 17/12/2026 ») :
+
+  1. Une baisse (ou une hausse) de plus de 10 % depuis le point le plus haut (ou le plus bas), pas
+     forcément en un seul trait du Zig Zag : depuis l'extrême opposé atteint depuis la dernière fois que
+     le prix était à ce niveau.
+  2. Le premier creux le plus bas de cette baisse où le prix rebondit (même sans BOS) est le bas du
+     range ; le haut est le sommet du rebond. (Hausse : le sommet le plus haut, puis le creux du repli.)
+  3. Le range n'existe que si le prix revient au 0,5 après le rebond (sur le repli qui suit le sommet du
+     rebond). Si le prix repart au-delà du rebond sans être revenu au 0,5 : pas de range.
+  4. Vue : on part du D et on monte (2D, 3D, 5D, W, M) tant que le premier range reste visible sur le
+     Zig Zag de la vue (le bas, puis le sommet du rebond, puis un nouveau creux : 2 bougies de suite dans
+     un sens, 2 dans l'autre, puis encore 2 dans le premier sens). À la première vue où il disparaît, on
+     reste sur celle d'en dessous (UI : le range disparaît en 2D, la vue est D).
+  5. Ensuite, sur cette vue, les règles habituelles du range (touches, déviations, décalage à la 2e
+     touche, mort quand le corps d'une bougie sort de la déviation : modeles_range._vie).
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Optional
+
+import numpy as np
+import pandas as pd
+
+import modeles_range as mr
+from zigzag import Pivot, zigzag
+
+MOUVEMENT_MIN_PCT = 0.10     # baisse (ou hausse) de plus de 10 % avant le range
+VUES = ("D", "2D", "3D", "5D", "W", "M")
+JOURS_VUE = {"2D": 2, "3D": 3, "5D": 5}
+RECUL = 500                  # bougies D : ranges dont le bas (ou le haut) est dans les ~2 dernières années
+TYPES = {"bas": "baisse", "haut": "hausse"}
+COLONNES = ["start", "end", "open", "high", "low", "close"]
+
+
+# =============================================================================
+# Bougies des vues 2D, 3D, 5D et M (à partir des bougies D)
+# =============================================================================
+
+def bougies_n_jours(jour: pd.DataFrame, n: int, crypto: bool) -> pd.DataFrame:
+    """Bougies de n jours : n séances de suite (actions, comptées depuis la 1re séance de l'historique),
+    n jours calendaires (cryptos, comptés depuis le 01/01/1970). La dernière bougie, si elle n'a pas
+    encore ses n jours, reçoit une fin dans le futur : elle n'est pas terminée."""
+    if jour.empty:
+        return pd.DataFrame(columns=COLONNES)
+    if crypto:
+        jours = (jour["start"] - pd.Timestamp("1970-01-01", tz="UTC")).dt.days
+        cle = (jours // n).to_numpy()
+    else:
+        cle = np.arange(len(jour)) // n
+    g = jour.assign(_g=cle).groupby("_g", sort=True)
+    out = g.agg(start=("start", "first"), end=("end", "max"), open=("open", "first"), high=("high", "max"),
+                low=("low", "min"), close=("close", "last"), taille=("close", "size")).reset_index(drop=True)
+    if len(out) and out["taille"].iloc[-1] < n:
+        if crypto:
+            out.loc[out.index[-1], "end"] = out["start"].iloc[-1] + pd.Timedelta(days=n)
+        else:
+            out.loc[out.index[-1], "end"] = out["end"].iloc[-1] + pd.Timedelta(days=n - int(out["taille"].iloc[-1]))
+    return out[COLONNES]
+
+
+def bougies_mois(jour: pd.DataFrame, crypto: bool, fuseau: str = "America/New_York") -> pd.DataFrame:
+    """Bougies mensuelles. Le mois en cours reçoit pour fin le début du mois suivant (pas terminé)."""
+    if jour.empty:
+        return pd.DataFrame(columns=COLONNES)
+    ref = jour["start"] if crypto else jour["start"].dt.tz_convert(fuseau)
+    mois = ref.dt.tz_localize(None).dt.to_period("M")
+    g = jour.assign(_m=mois.to_numpy()).groupby("_m", sort=True)
+    out = g.agg(start=("start", "first"), end=("end", "max"), open=("open", "first"), high=("high", "max"),
+                low=("low", "min"), close=("close", "last")).reset_index()
+    if len(out):
+        dernier = out.index[-1]
+        suivant = (out.at[dernier, "_m"] + 1).to_timestamp().tz_localize("UTC")
+        out.at[dernier, "end"] = max(out.at[dernier, "end"], suivant)
+    return out[COLONNES]
+
+
+# =============================================================================
+# Détection sur le Zig Zag D
+# =============================================================================
+
+def depart_du_mouvement(p: Pivot, h: np.ndarray, l: np.ndarray, recul: int = mr.RECUL_MAX) -> Optional[tuple[int, float]]:
+    """Début de la baisse qui finit au creux p : le plus haut atteint depuis la dernière fois que le prix
+    était plus bas que p (sur `recul` bougies au plus) ; ou l'inverse pour une hausse. (bougie, prix)."""
+    j = p.barre - 1
+    limite = max(0, p.barre - recul)
+    if p.type == "bas":
+        while j >= limite and l[j] >= p.prix:
+            j -= 1
+        if j + 1 >= p.barre:
+            return None
+        d = j + 1 + int(np.argmax(h[j + 1:p.barre]))
+        return d, float(h[d])
+    while j >= limite and h[j] <= p.prix:
+        j -= 1
+    if j + 1 >= p.barre:
+        return None
+    d = j + 1 + int(np.argmin(l[j + 1:p.barre]))
+    return d, float(l[d])
+
+
+def candidats(df: pd.DataFrame, pivots: list[Pivot], recul: int = RECUL,
+              mouvement_min: float = MOUVEMENT_MIN_PCT, jambe_min: float = mr.JAMBE_MIN) -> list[tuple]:
+    """Ranges de la méthode sur le Zig Zag D : [(premier point, sommet (ou creux) du rebond,
+    (bougie, prix) du début du mouvement, baisse ou hausse)].
+
+    Premier point : un creux du Zig Zag, plus bas point d'une baisse de plus de `mouvement_min` (depuis le
+    plus haut atteint depuis la dernière fois que le prix était à ce niveau) ; ou l'inverse pour une
+    hausse. Le range est retenu quand le prix revient au 0,5 après le rebond."""
+    h, l = df["high"].to_numpy(float), df["low"].to_numpy(float)
+    n = len(h)
+    out = []
+    for k, p in enumerate(pivots):
+        if p.barre < n - recul or k + 1 >= len(pivots):
+            continue
+        mv = depart_du_mouvement(p, h, l)
+        if mv is None or mv[1] <= 0:
+            continue
+        ampleur = (1 - p.prix / mv[1]) if p.type == "bas" else (p.prix / mv[1] - 1)
+        if ampleur < mouvement_min:
+            continue
+        r = pivots[k + 1]                           # sommet (ou creux) du rebond
+        mid = (p.prix + r.prix) / 2
+        valide = False
+        for t in range(r.barre + 1, n):
+            if (r.type == "haut" and h[t] > r.prix) or (r.type == "bas" and l[t] < r.prix):
+                break                               # le rebond repart plus loin sans retour au 0,5 : pas de range
+            if (r.type == "haut" and l[t] <= mid) or (r.type == "bas" and h[t] >= mid):
+                valide = True                       # retour au 0,5
+                break
+        if not valide or abs(r.prix / p.prix - 1) < jambe_min:
+            continue
+        out.append((p, r, mv, ampleur))
+    return out
+
+
+# =============================================================================
+# Vue et suivi du range
+# =============================================================================
+
+def _meme_prix(a: float, b: float) -> bool:
+    return abs(a - b) <= 1e-9 * max(abs(a), abs(b), 1.0)
+
+
+def choisir_vue(series: dict, pivots: dict, a: Pivot, b: Pivot) -> tuple[str, Pivot, Pivot]:
+    """Vue la plus haute (D → 2D → 3D → 5D → W → M) où le premier range reste visible sur le Zig Zag :
+    le premier point, le sommet (ou creux) du rebond juste après, puis un nouveau point. On s'arrête à la
+    première vue où il disparaît. Renvoie (vue, premier point, rebond) sur cette vue."""
+    choix = ("D", a, b)
+    for ut in VUES[1:]:
+        pv = pivots.get(ut)
+        if not pv or series.get(ut) is None or len(series[ut]) < 10:
+            break
+        trouve = None
+        for i in range(len(pv) - 2):
+            if (pv[i].type == a.type and _meme_prix(pv[i].prix, a.prix) and pv[i + 1].type == b.type
+                    and _meme_prix(pv[i + 1].prix, b.prix)):
+                trouve = (pv[i], pv[i + 1])
+                break
+        if trouve is None:
+            break
+        choix = (ut, *trouve)
+    return choix
+
+
+def range_sur_vue(df: pd.DataFrame, pivots: list[Pivot], a: Pivot, b: Pivot, type_range: str,
+                  seuils: Optional[Callable[[mr.RangeTCT], Optional[dict]]] = None,
+                  recalcul: Optional[Callable] = None) -> Optional[mr.RangeTCT]:
+    """Rejoue le range (premier point a, rebond b) sur la vue choisie, avec les règles habituelles."""
+    o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    n = len(c)
+    haut0, bas0 = max(a.prix, b.prix), min(a.prix, b.prix)
+    mid = (haut0 + bas0) / 2
+    j = None
+    for t in range(b.barre + 1, n):
+        if (b.type == "haut" and h[t] > b.prix) or (b.type == "bas" and l[t] < b.prix):
+            return None
+        if (b.type == "haut" and l[t] <= mid) or (b.type == "bas" and h[t] >= mid):
+            j = t
+            break
+    if j is None:
+        return None
+    v = max(j, b.confirme)
+    croise = a.barre + 1
+    while croise < b.barre and not ((a.type == "bas" and h[croise] >= mid) or (a.type == "haut" and l[croise] <= mid)):
+        croise += 1
+    k = next((i for i, q in enumerate(pivots) if q.barre == a.barre and q.type == a.type), None)
+    mv = mr.mouvement_vers(pivots, k, h, l) if k is not None else None
+    rng = mr.RangeTCT(a=a, b=b, milieu_atteint=j, validation=v, croisement_a=croise, haut0=haut0, bas0=bas0,
+                      mouvement=mv, type_range=type_range)
+    mr._vie(rng, o, h, l, c, None, pivots=pivots)
+    if rng.mort is not None and rng.mort <= v:
+        return None                                # mort avant d'être validé
+    if seuils is not None:
+        s_ = seuils(rng)
+        if s_:
+            mr._vie(rng, o, h, l, c, s_, recalcul, pivots=pivots)
+    return rng
+
+
+def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
+                   recalcul_vue: Optional[Callable] = None, recul: int = RECUL) -> list[tuple[str, mr.RangeTCT, float]]:
+    """Tous les ranges de la méthode pour un actif : [(vue, range, baisse ou hausse avant le range)].
+    `series` : {vue: bougies terminées}. `seuils_vue(vue, df)` et `recalcul_vue(vue, df)` renvoient les
+    fonctions de zone et de liquidité de chaque vue (None : sans zone ni liquidité)."""
+    d = series["D"]
+    if len(d) < 30:
+        return []
+    pivots = {}
+    for ut, x in series.items():
+        if x is not None and len(x) >= 10:
+            pivots[ut] = zigzag(x["high"].to_numpy(float), x["low"].to_numpy(float), x["close"].to_numpy(float),
+                                x["open"].to_numpy(float))
+    out = []
+    vus = set()
+    for a, b, _mv, ampleur in candidats(d, pivots["D"], recul):
+        ut, a_ut, b_ut = choisir_vue(series, pivots, a, b)
+        if (ut, a_ut.barre, b_ut.barre) in vus:
+            continue
+        vus.add((ut, a_ut.barre, b_ut.barre))
+        df = series[ut]
+        rng = range_sur_vue(df, pivots[ut], a_ut, b_ut, TYPES[a.type],
+                            seuils_vue(ut, df) if seuils_vue else None,
+                            recalcul_vue(ut, df) if recalcul_vue else None)
+        if rng is not None:
+            out.append((ut, rng, ampleur))
+    return out
