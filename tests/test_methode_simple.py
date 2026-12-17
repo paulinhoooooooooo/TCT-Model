@@ -136,3 +136,52 @@ def test_notification_de_la_methode_avec_la_vue():
     etat = sr.etat_suivant({}, [], MAINTENANT, [], [], [], [sr.cle_range(base)])
     assert etat["liste_methode"] == [sr.cle_range(base)]
     assert sr._type(base) == "après une baisse de plus de 10 %"
+
+
+# --- Retour au 0,5 par la mèche (essai du 17/12/2026, cas PEPE) ---------------------------------------
+
+def _pepe(bougie10_bas=116.0, bougie11_bas=113.0):
+    """Range 100 → 120 (0,5 à 110). 2e touche en mèche à 126 (bougie 10), validée par le Zig Zag à la
+    bougie 14 : range décalé 100 → 126, 0,5 à 113. La bougie 11 descend à 113 (0,5 du range décalé, pas
+    celui de l'ancien), puis 3e touche à 126,5 (bougie 16)."""
+    from zigzag import Pivot
+    ohlc = [(105, 106, 103, 104), (104, 104, 101, 102), (102, 102, 100, 101), (101, 110, 101, 109),
+            (109, 116, 108, 115), (115, 120, 114, 118), (118, 118, 112, 113), (113, 113, 108, 109),
+            (109, 114, 109, 113), (113, 118, 112, 117), (117, 126, bougie10_bas, 118),
+            (118, 119, bougie11_bas, 114), (114, 117, 114, 116), (116, 116, 114, 115), (115, 116, 114, 114.5),
+            (114.5, 118, 114.5, 117), (117, 126.5, 116, 123), (123, 124, 120, 121), (121, 122, 119, 120)]
+    o, h, l, c = (np.array(x, float) for x in zip(*ohlc))
+    start = pd.date_range("2026-10-01", periods=len(o), freq="D", tz="UTC")
+    df = pd.DataFrame({"start": start, "end": start + pd.Timedelta(days=1), "open": o, "high": h, "low": l, "close": c})
+    piv = [Pivot(2, 100.0, "bas", 4), Pivot(5, 120.0, "haut", 7), Pivot(7, 108.0, "bas", 9), Pivot(10, 126.0, "haut", 14)]
+    return df, piv
+
+
+def test_retour_au_0_5_par_la_meche_avant_la_validation_du_decalage():
+    df, piv = _pepe()
+    sans = ms.range_sur_vue(df, piv, piv[0], piv[1], "baisse", retour_meche=False)
+    avec = ms.range_sur_vue(df, piv, piv[0], piv[1], "baisse", retour_meche=True)
+    assert sans.haut == avec.haut == 126.0                       # décalé à la 2e touche
+    assert sans.cotes["haut"].touches == 2                        # 113 n'est pas sous l'ancien 0,5 (110)
+    assert avec.cotes["haut"].touches == 3 and avec.cotes["haut"].complet == 16
+
+
+def test_retour_au_0_5_dans_la_bougie_de_la_touche():
+    # la bougie 10 (2e touche) descend elle-même à 112 ; la suivante reste au-dessus du 0,5 (113)
+    df, piv = _pepe(bougie10_bas=112.0, bougie11_bas=114.0)
+    apres = lambda cote, barre, niveau: True       # l'unité plus petite : la mèche vient après le sommet
+    avant = lambda cote, barre, niveau: False
+    assert ms.range_sur_vue(df, piv, piv[0], piv[1], "baisse", ordre=apres, retour_meche=True).cotes["haut"].touches == 3
+    assert ms.range_sur_vue(df, piv, piv[0], piv[1], "baisse", ordre=avant, retour_meche=True).cotes["haut"].touches == 2
+    assert ms.range_sur_vue(df, piv, piv[0], piv[1], "baisse", retour_meche=True).cotes["haut"].touches == 2
+
+
+def test_ordre_dans_une_bougie_par_l_unite_plus_petite():
+    vue = pd.DataFrame({"start": [pd.Timestamp("2026-10-29", tz="UTC")], "end": [pd.Timestamp("2026-10-30", tz="UTC")]})
+    t = pd.date_range("2026-10-29", periods=6, freq="4h", tz="UTC")
+    h4 = pd.DataFrame({"start": t, "end": t + pd.Timedelta(hours=4),
+                       "high": [5.15, 5.18, 5.07, 5.52, 5.68, 5.26], "low": [4.86, 4.90, 4.78, 4.83, 5.22, 4.40]})
+    ordre = ms.ordre_depuis(vue, None, h4)                         # PEPE le 29/10/26 : sommet à 16 h, 4,40 à 20 h
+    assert ordre("haut", 0, 4.44) is True
+    assert ordre("haut", 0, 4.30) is False                          # jamais descendu à 4,30 après le sommet
+    assert ms.ordre_depuis(vue)("haut", 0, 4.44) is None            # pas de cours plus fins : on ne sait pas

@@ -70,6 +70,11 @@ import pandas as pd
 from zigzag import Pivot, zigzag
 
 EXTENSION = 0.3          # niveaux -0,3 et 1,3
+# Retour au 0,5 par la mèche (essai du 17/12/2026, cas PEPE) : après la 2e touche, le retour au 0,5 compte dès
+# qu'une mèche l'atteint, même si le Zig Zag ne le dessine pas ; mesuré par rapport au range décalé, dès la
+# bougie du nouvel extrême ; dans la bougie de la touche elle-même, l'unité plus petite dit si la mèche vient
+# après le sommet (ou le creux). Désactivé tant que l'essai sur l'historique n'a pas tranché.
+RETOUR_PAR_MECHE = False
 MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture ou clôture) sort de la déviation
 LIMITE_LIQUIDITE = 0.25  # le niveau de liquidité doit être entre 0 et 0,25 (ou 0,75 et 1)
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
@@ -486,11 +491,20 @@ def bos_du_range(rng: RangeTCT, pivots: list, high: np.ndarray, low: np.ndarray,
 
 def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
          recalcul: Optional[Callable[[str, int, int, float, float], "Seuil"]] = None,
-         pivots: Optional[list] = None) -> None:
+         pivots: Optional[list] = None,
+         ordre: Optional[Callable[[str, int, float], Optional[bool]]] = None,
+         retour_meche: Optional[bool] = None) -> None:
     """Rejoue le range bougie par bougie depuis le retour au milieu : décalages, mort, touches, alertes.
     Avec `pivots` (Zig Zag), une déviation n'étend le range que si son extrême est un point du Zig Zag,
     une fois ce point validé ; une simple mèche en déviation ne déplace rien. Chaque côté ne se décale
-    qu'une fois, par sa 2e touche ; ensuite la limite -0,3 / 1,3 ne bouge plus."""
+    qu'une fois, par sa 2e touche ; ensuite la limite -0,3 / 1,3 ne bouge plus.
+
+    `retour_meche` (défaut : RETOUR_PAR_MECHE) : retour au 0,5 compté aussi sur les bougies entre le
+    nouvel extrême et le décalage, et dans la bougie même d'une touche quand `ordre(cote, bougie, niveau)`
+    dit que la mèche a atteint `niveau` après l'extrême de cette bougie (unité plus petite ; None : on ne
+    sait pas, pas compté)."""
+    if retour_meche is None:
+        retour_meche = RETOUR_PAR_MECHE
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
     for k in COTES:
@@ -499,6 +513,36 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     mort = sens = None
     barre_extreme = {k: rng.cote_extreme(k).barre for k in COTES}   # bougie du haut / du bas actuel
     a_recalculer = {k: False for k in COTES}
+
+    def armer(k: str, i: int) -> None:
+        """Retour au milieu du côté k à la bougie i : la touche suivante pourra compter."""
+        s = cotes[k]
+        s.arme = True
+        ev.append({"type": "retour_milieu", "barre": i, "cote": k, "n": s.touches})
+        if a_recalculer[k] and recalcul is not None:
+            # l'extrême s'est décalé : zone et liquidité du nouveau haut (ou bas)
+            s.seuil = recalcul(k, barre_extreme[k], i, haut, bas)
+            a_recalculer[k] = False
+            ev.append({"type": "seuil_recalcule", "barre": i, "cote": k})
+        if s.touches == TOUCHES_ALERTE and s.alerte is None:
+            s.alerte = i
+            ev.append({"type": "alerte", "barre": i, "cote": k})
+
+    def provisoire(k: str) -> Optional[float]:
+        """Extrême du décalage en attente (2e touche en déviation, revenue dans le range, point du Zig Zag
+        pas encore validé) : le retour au 0,5 se mesure déjà sur le range décalé (retour par la mèche)."""
+        a, s = attente[k], cotes[k]
+        if not retour_meche or a is None or decale[k] or s.touches != 2 or s.barres_touches[1] > a[1]:
+            return None
+        return a[0]
+
+    def revenu(k: str, j: int, i: int, niveau: float) -> bool:
+        """Le prix a-t-il touché `niveau` après l'extrême de la bougie j, avant la bougie i ?"""
+        atteint = (lambda t: l[t] <= niveau) if k == "haut" else (lambda t: h[t] >= niveau)
+        if any(atteint(t) for t in range(j + 1, i)):
+            return True
+        return bool(atteint(j) and ordre is not None and ordre(k, j, niveau))
+
     # Zone de déviation (entre 0 et -0,3, ou entre 1 et 1,3) : le range ne bouge pas tant que le prix
     # n'est pas revenu dedans. Clôture au-delà de -0,3 (ou 1,3) : range mort. Clôture revenue dans le
     # range : le haut (ou le bas) est étendu au point extrême atteint pendant la déviation.
@@ -548,11 +592,21 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                     barre_extreme[k] = j
                     a_recalculer[k] = True
                     ev.append({"type": "decalage", "barre": i, "cote": k, "prix": prix})
+                    if retour_meche and cotes[k].complet is None:
+                        if not cotes[k].arme and revenu(k, j, i, (haut + bas) / 2):
+                            armer(k, i)           # retour au 0,5 du range décalé, avant sa validation
+                        elif cotes[k].arme and recalcul is not None:
+                            # déjà revenu au 0,5 (mesuré sur le range décalé) : zone et liquidité du nouvel extrême
+                            cotes[k].seuil = recalcul(k, barre_extreme[k], i, haut, bas)
+                            a_recalculer[k] = False
+                            ev.append({"type": "seuil_recalcule", "barre": i, "cote": k})
         mid = (haut + bas) / 2
         for k in COTES:
             s = cotes[k]
             if s.complet is not None:
                 continue                     # modèle complet de ce côté : plus de touche comptée
+            prov = provisoire(k)
+            mid_k = mid if prov is None else ((prov + bas) / 2 if k == "haut" else (haut + prov) / 2)
             extreme = haut if k == "haut" else bas
             if s.arme:
                 if s.touches == 1:
@@ -573,17 +627,13 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                         if all(cotes[x].complet is not None for x in COTES):
                             mort, sens = i, "modèles complets"
                             break
-            elif (k == "haut" and l[i] <= mid) or (k == "bas" and h[i] >= mid):
-                s.arme = True
-                ev.append({"type": "retour_milieu", "barre": i, "cote": k, "n": s.touches})
-                if a_recalculer[k] and recalcul is not None:
-                    # l'extrême s'est décalé : zone et liquidité du nouveau haut (ou bas)
-                    s.seuil = recalcul(k, barre_extreme[k], i, haut, bas)
-                    a_recalculer[k] = False
-                    ev.append({"type": "seuil_recalcule", "barre": i, "cote": k})
-                if s.touches == TOUCHES_ALERTE and s.alerte is None:
-                    s.alerte = i
-                    ev.append({"type": "alerte", "barre": i, "cote": k})
+                    elif retour_meche:
+                        prov = provisoire(k)
+                        m = mid if prov is None else ((prov + bas) / 2 if k == "haut" else (haut + prov) / 2)
+                        if revenu(k, i, i, m):
+                            armer(k, i)           # la même bougie revient au 0,5 après la touche
+            elif (k == "haut" and l[i] <= mid_k) or (k == "bas" and h[i] >= mid_k):
+                armer(k, i)
         if mort is not None:                 # les deux côtés sont complets : le range s'arrête
             break
     rng.haut, rng.bas, rng.mort, rng.sens_mort = haut, bas, mort, sens

@@ -1,10 +1,18 @@
-# Essai sur l'historique (17/12/2026) : compter les touches sur la vue la plus haute (règle actuelle) ou
-# sur la vue où le range a été trouvé ? Lancement à la main seulement ; résultat dans le résumé du passage
-# et en artefact (signaux.csv, resume.md). Aucune notification, rien n'est déposé.
+# Essais sur l'historique (17/12/2026), lancement à la main seulement :
+#   vues   : compter les touches sur la vue la plus haute (règle actuelle) ou sur la vue où le range est trouvé ;
+#   retour : retour au 0,5 actuel, ou par la mèche (cas PEPE).
+# Résultat dans le résumé du passage et en artefact (signaux.csv, resume.md). Aucune notification, rien
+# n'est déposé.
 name: Ranges — comparer les vues (essai)
 
 on:
   workflow_dispatch:
+    inputs:
+      essai:
+        description: "Essai à lancer"
+        type: choice
+        options: [retour, vues]
+        default: retour
 
 permissions:
   contents: read
@@ -14,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
+      ESSAI: ${{ inputs.essai }}
       ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
       ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
     steps:
@@ -31,7 +40,7 @@ jobs:
 
       - name: Comparaison
         working-directory: scanner
-        run: python comparer_vues.py --sortie ../outputs/comparaison
+        run: python comparer_vues.py --essai "${ESSAI:-retour}" --sortie ../outputs/comparaison
 
       - name: Résumé
         if: always()

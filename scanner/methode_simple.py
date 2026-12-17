@@ -177,10 +177,47 @@ def choisir_vue(series: dict, pivots: dict, a: Pivot, b: Pivot, depart: str = "D
     return choix
 
 
+def ordre_depuis(vue: pd.DataFrame, *petites: Optional[pd.DataFrame]) -> Callable[[str, int, float], Optional[bool]]:
+    """ordre(cote, bougie, niveau) : dans la bougie `bougie` de `vue`, la mèche atteint-elle `niveau` après
+    l'extrême de la bougie (le plus haut pour le côté haut, le plus bas pour le côté bas) ? On regarde les
+    bougies d'une unité plus petite (`petites`, de la plus grande à la plus petite : D puis 4h) ; si
+    l'extrême et le niveau tombent dans la même petite bougie, on passe à l'unité suivante. None : on ne
+    sait pas (pas de cours assez fins)."""
+    def ordre(cote: str, barre: int, niveau: float) -> Optional[bool]:
+        return _ordre(cote, vue["start"].iloc[barre], vue["end"].iloc[barre], niveau, petites)
+    return ordre
+
+
+def _ordre(cote: str, debut, fin, niveau: float, petites: tuple) -> Optional[bool]:
+    if not petites:
+        return None
+    p, reste = petites[0], petites[1:]
+    if p is None or len(p) == 0:
+        return _ordre(cote, debut, fin, niveau, reste)
+    x = p[(p["start"] >= debut) & (p["start"] < fin)]
+    if len(x) == 0:
+        return _ordre(cote, debut, fin, niveau, reste)
+    hi, lo = x["high"].to_numpy(float), x["low"].to_numpy(float)
+    if cote == "haut":
+        e = int(np.argmax(hi))
+        apres, meme = bool((lo[e + 1:] <= niveau).any()), lo[e] <= niveau
+    else:
+        e = int(np.argmin(lo))
+        apres, meme = bool((hi[e + 1:] >= niveau).any()), hi[e] >= niveau
+    if apres:
+        return True
+    if meme:
+        return _ordre(cote, x["start"].iloc[e], x["end"].iloc[e], niveau, reste)
+    return False
+
+
 def range_sur_vue(df: pd.DataFrame, pivots: list[Pivot], a: Pivot, b: Pivot, type_range: str,
                   seuils: Optional[Callable[[mr.RangeTCT], Optional[dict]]] = None,
-                  recalcul: Optional[Callable] = None) -> Optional[mr.RangeTCT]:
-    """Rejoue le range (premier point a, rebond b) sur la vue choisie, avec les règles habituelles."""
+                  recalcul: Optional[Callable] = None,
+                  ordre: Optional[Callable[[str, int, float], Optional[bool]]] = None,
+                  retour_meche: Optional[bool] = None) -> Optional[mr.RangeTCT]:
+    """Rejoue le range (premier point a, rebond b) sur la vue choisie, avec les règles habituelles.
+    `ordre` et `retour_meche` : retour au 0,5 par la mèche (modeles_range.RETOUR_PAR_MECHE)."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n = len(c)
     haut0, bas0 = max(a.prix, b.prix), min(a.prix, b.prix)
@@ -202,14 +239,19 @@ def range_sur_vue(df: pd.DataFrame, pivots: list[Pivot], a: Pivot, b: Pivot, typ
     mv = mr.mouvement_vers(pivots, k, h, l) if k is not None else None
     rng = mr.RangeTCT(a=a, b=b, milieu_atteint=j, validation=v, croisement_a=croise, haut0=haut0, bas0=bas0,
                       mouvement=mv, type_range=type_range)
-    mr._vie(rng, o, h, l, c, None, pivots=pivots)
+    mr._vie(rng, o, h, l, c, None, pivots=pivots, ordre=ordre, retour_meche=retour_meche)
     if rng.mort is not None and rng.mort <= v:
         return None                                # mort avant d'être validé
     if seuils is not None:
         s_ = seuils(rng)
         if s_:
-            mr._vie(rng, o, h, l, c, s_, recalcul, pivots=pivots)
+            mr._vie(rng, o, h, l, c, s_, recalcul, pivots=pivots, ordre=ordre, retour_meche=retour_meche)
     return rng
+
+
+def petites_unites(series: dict, ut: str) -> tuple:
+    """Unités plus petites qu'une vue, pour l'ordre dans une bougie : D puis 4h (4h seulement pour le D)."""
+    return (series.get("4h"),) if ut == "D" else (series.get("D"), series.get("4h"))
 
 
 def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
@@ -229,7 +271,7 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
         return []
     pivots = {}
     for ut, x in series.items():
-        if x is not None and len(x) >= 10:
+        if ut in VUES and x is not None and len(x) >= 10:
             pivots[ut] = zigzag(x["high"].to_numpy(float), x["low"].to_numpy(float), x["close"].to_numpy(float),
                                 x["open"].to_numpy(float))
     out = []
@@ -249,7 +291,8 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
             df = series[ut]
             rng = range_sur_vue(df, pivots[ut], a_ut, b_ut, TYPES[a.type],
                                 seuils_vue(ut, df) if seuils_vue else None,
-                                recalcul_vue(ut, df) if recalcul_vue else None)
+                                recalcul_vue(ut, df) if recalcul_vue else None,
+                                ordre_depuis(df, *petites_unites(series, ut)))
             if rng is not None:
                 out.append((ut, rng, ampleur))
     return out

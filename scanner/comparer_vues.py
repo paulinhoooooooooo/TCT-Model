@@ -1,13 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-comparer_vues.py — Sur quelle vue compter les touches ? Essai sur l'historique (17/12/2026)
+comparer_vues.py — Essais sur l'historique de deux façons de suivre les ranges (17/12/2026)
 ==========================================================================================
 
-Méthode sans BOS (methode_simple.py) : chaque range est cherché sur les vues D, 2D, 3D, 5D et W. Deux
-façons de le suivre ensuite (touches, décalages, mort) :
+Méthode sans BOS (methode_simple.py) : chaque range est cherché sur les vues D, 2D, 3D, 5D et W.
 
-  * « vue la plus haute » : on monte de vue tant que le premier range reste visible (règle actuelle) ;
-  * « vue trouvée »       : on reste sur la vue où le range a été trouvé (la plus petite).
+  --essai vues   : compter les touches sur la vue la plus haute où le range reste visible (règle actuelle)
+                   ou sur la vue où le range a été trouvé (la plus petite) ;
+  --essai retour : retour au 0,5 actuel, ou par la mèche (modeles_range.RETOUR_PAR_MECHE, cas PEPE) :
+                   mesuré sur le range décalé dès le retour dans le range, et dans la bougie même de la
+                   touche grâce à l'unité plus petite (D, puis 4h pour les cryptos ; pas de 4h sur 10 ans
+                   pour les actions).
 
 Pour chaque 3e touche à l'heure (attente 2e → 3e touche ≤ écart 1re → 2e), on regarde la suite sur la
 même vue : le prix va-t-il au 0,5, puis de l'autre côté du range, avant que le range meure de ce côté
@@ -17,7 +20,7 @@ Pas de zone ni de liquidité ici (pas de cours intraday) : la 3e touche doit att
 Gain en R : entrée au niveau du côté touché, arrêt à la déviation (0,3 de la hauteur), objectif au 0,5
 (+1,67 R) ou de l'autre côté (+3,33 R).
 
-Usage (GitHub, secrets Alpaca) : python scanner/comparer_vues.py --sortie outputs/comparaison
+Usage (GitHub, secrets Alpaca) : python scanner/comparer_vues.py --essai retour --sortie outputs/comparaison
 """
 
 from __future__ import annotations
@@ -37,7 +40,13 @@ import modeles_range as mr
 import scanner_ranges as sr
 from zigzag import zigzag
 
-MODES = {"haute": "Vue la plus haute (actuelle)", "trouvee": "Vue où le range est trouvé"}
+# Essais : {mode: (titre, vue suivie, retour au 0,5 par la mèche)}
+ESSAIS = {
+    "vues": {"haute": ("Vue la plus haute (actuelle)", "haute", False),
+             "trouvee": ("Vue où le range est trouvé", "trouvee", False)},
+    "retour": {"actuel": ("Retour au 0,5 actuel", "haute", False),
+               "meche": ("Retour au 0,5 par la mèche", "haute", True)},
+}
 R_MILIEU, R_COTE = 0.5 / mr.EXTENSION, 1.0 / mr.EXTENSION
 
 
@@ -99,15 +108,16 @@ def signaux(df: pd.DataFrame, rng: mr.RangeTCT, d: pd.DataFrame) -> list[dict]:
 
 
 def analyser(args: tuple) -> tuple[list[dict], dict]:
-    """Tous les ranges de la méthode d'un actif sur tout l'historique, suivis des deux façons."""
-    sym, crypto, series = args
+    """Tous les ranges de la méthode d'un actif sur tout l'historique, suivis des deux façons de l'essai."""
+    sym, crypto, series, essai = args
+    modes = ESSAIS[essai]
     d = series.get("D")
-    comptes = {m: 0 for m in MODES} | {"differents": 0}
+    comptes = {m: 0 for m in modes} | {"differents": 0}
     if d is None or len(d) < 60:
         return [], comptes
     pivots = {ut: zigzag(x["high"].to_numpy(float), x["low"].to_numpy(float), x["close"].to_numpy(float),
                          x["open"].to_numpy(float))
-              for ut, x in series.items() if x is not None and len(x) >= 10}
+              for ut, x in series.items() if ut in ms.VUES and x is not None and len(x) >= 10}
     vus, out = set(), []
     for ut0 in ms.VUES_RECHERCHE:
         x = series.get(ut0)
@@ -121,23 +131,25 @@ def analyser(args: tuple) -> tuple[list[dict], dict]:
             vus.add((a.type, a.prix))
             ut, a_ut, b_ut = ms.choisir_vue(series, pivots, a, b, ut0)
             choix = {"haute": (ut, a_ut, b_ut), "trouvee": (ut0, a, b)}
-            differents = ut != ut0
-            comptes["differents"] += differents
-            res = {}
-            for mode, (u, aa, bb) in choix.items():
-                if mode == "trouvee" and not differents:
-                    res[mode] = res["haute"]
-                else:
+            res, deja = {}, {}
+            for mode, (_titre, vue, meche) in modes.items():
+                u, aa, bb = choix[vue]
+                if (u, meche) not in deja:
                     df = series[u]
-                    rng = ms.range_sur_vue(df, pivots[u], aa, bb, ms.TYPES[a.type])
-                    res[mode] = (u, signaux(df, rng, d) if rng is not None else None)
+                    ordre = ms.ordre_depuis(df, *ms.petites_unites(series, u)) if meche else None
+                    rng = ms.range_sur_vue(df, pivots[u], aa, bb, ms.TYPES[a.type], ordre=ordre, retour_meche=meche)
+                    deja[(u, meche)] = (u, signaux(df, rng, d) if rng is not None else None)
+                res[mode] = deja[(u, meche)]
                 if res[mode][1] is not None:
                     comptes[mode] += 1
+            # les deux façons ne donnent pas les mêmes 3e touches
+            differents = len({frozenset((g["cote"], g["le"]) for g in (r[1] or [])) for r in res.values()}) > 1
+            comptes["differents"] += differents
             for mode, (u, sig) in res.items():
-                for s in sig or []:
+                for g in sig or []:
                     out.append({"actif": sym, "crypto": crypto, "mode": mode, "vue": u, "vue_trouvee": ut0,
                                 "vue_haute": ut, "differents": differents, "type_range": ms.TYPES[a.type],
-                                "mouvement": ampleur, **s})
+                                "mouvement": ampleur, **g})
     return out, comptes
 
 
@@ -155,13 +167,16 @@ def _gain(x: pd.Series, r: float) -> str:
     return f"{(x * r - (1 - x)).mean():+.2f} R" if len(x) else "—"
 
 
-def resume(sig: pd.DataFrame, comptes: dict) -> str:
-    lignes = ["# Sur quelle vue compter les touches ? (essai sur l'historique)", "",
+def resume(sig: pd.DataFrame, comptes: dict, essai: str = "vues") -> str:
+    MODES = {m: v[0] for m, v in ESSAIS[essai].items()}
+    titre = {"vues": "Sur quelle vue compter les touches ?",
+             "retour": "Retour au 0,5 par la mèche ?"}[essai]
+    lignes = [f"# {titre} (essai sur l'historique)", "",
               "3e touche à l'heure, puis : le prix va-t-il au 0,5, puis de l'autre côté du range, avant que le "
               "range meure de ce côté ? Gain : entrée au côté touché, arrêt à la déviation (0,3), objectif 0,5 "
               "(+1,67 R) ou autre côté (+3,33 R).", ""]
     groupes = [("Tous les ranges", sig, comptes),
-               ("Seulement les ranges où les deux vues diffèrent", sig[sig["differents"]], None)]
+               ("Seulement les ranges où les deux façons donnent des 3e touches différentes", sig[sig["differents"]], None)]
     for titre, s, cpt in groupes:
         lignes += [f"## {titre}", "", "| | " + " | ".join(MODES.values()) + " |", "|---|---|---|"]
         rangs = []
@@ -179,7 +194,7 @@ def resume(sig: pd.DataFrame, comptes: dict) -> str:
                   ("3e touches trop tard (écartées)", [str(((s["mode"] == m) & ~s["a_l_heure"]).sum()) for m in MODES])]
         lignes += [f"| {n} | " + " | ".join(v) + " |" for n, v in rangs] + [""]
     if comptes:
-        lignes.append(f"Ranges dont la vue la plus haute diffère de la vue trouvée : {comptes['differents']}.")
+        lignes.append(f"Ranges où les deux façons donnent des 3e touches différentes : {comptes['differents']}.")
     return "\n".join(lignes)
 
 
@@ -187,7 +202,7 @@ def resume(sig: pd.DataFrame, comptes: dict) -> str:
 # Données (GitHub : Alpaca pour les actions, Binance pour les cryptos)
 # =============================================================================
 
-def charger(maintenant: pd.Timestamp, lot: int = 100) -> list[tuple]:
+def charger(maintenant: pd.Timestamp, essai: str, lot: int = 100) -> list[tuple]:
     http = sr.http_du_fil()
     actions = sr.univers_actions() + sr.univers_europe_us()
     cryptos = sr.univers_crypto()
@@ -209,14 +224,20 @@ def charger(maintenant: pd.Timestamp, lot: int = 100) -> list[tuple]:
             print(f"{s} : cours Binance indisponibles ({err}), ignoré.", file=sys.stderr)
             continue
         if not dj.empty:
+            cols = ["start", "end", "open", "high", "low", "close"]
             dj = dj.assign(start=dj["t"], end=dj["t"] + pd.Timedelta(days=1))
-            actifs.append(sr.Actif(s, True, dj[["start", "end", "open", "high", "low", "close"]], vide, maintenant, hb))
+            d4 = vide
+            if essai == "retour":              # ordre dans une bougie D : 4h Binance depuis 2021
+                d4 = sr._cadre(sr.binance_klines(hb, s, "4h", pd.Timestamp(sr.DEBUT_JOUR_CRYPTO, tz="UTC")))
+                d4 = d4.assign(start=d4["t"], end=d4["t"] + pd.Timedelta(hours=4))[cols] if not d4.empty else vide
+            actifs.append(sr.Actif(s, True, dj[cols], d4, maintenant, hb))
     print(f"Actifs : {len(actifs)}", flush=True)
-    return [(a.symbole, a.crypto, {ut: a.serie(ut) for ut in ms.VUES}) for a in actifs]
+    return [(a.symbole, a.crypto, {ut: a.serie(ut) for ut in ms.VUES} | {"4h": a.serie("4h")}, essai) for a in actifs]
 
 
 def comparer(taches: list[tuple], processus: int = os.cpu_count() or 2) -> tuple[pd.DataFrame, dict]:
-    sig, comptes = [], {m: 0 for m in MODES} | {"differents": 0}
+    modes = ESSAIS[taches[0][3]] if taches else {}
+    sig, comptes = [], {m: 0 for m in modes} | {"differents": 0}
     with ProcessPoolExecutor(processus) as ex:
         for k, (s, cpt) in enumerate(ex.map(analyser, taches, chunksize=4), 1):
             sig += s
@@ -230,11 +251,12 @@ def comparer(taches: list[tuple], processus: int = os.cpu_count() or 2) -> tuple
 def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     p.add_argument("--sortie", default="outputs/comparaison")
+    p.add_argument("--essai", choices=sorted(ESSAIS), default="retour")
     args = p.parse_args(argv)
     os.makedirs(args.sortie, exist_ok=True)
-    sig, comptes = comparer(charger(pd.Timestamp.now(tz="UTC")))
+    sig, comptes = comparer(charger(pd.Timestamp.now(tz="UTC"), args.essai))
     sig.to_csv(os.path.join(args.sortie, "signaux.csv"), index=False)
-    texte = resume(sig, comptes)
+    texte = resume(sig, comptes, args.essai)
     open(os.path.join(args.sortie, "resume.md"), "w").write(texte + "\n")
     print(texte)
     return 0

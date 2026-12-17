@@ -694,6 +694,7 @@ def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp) -> list[dict]:
     point le plus bas (ou haut) au rebond, validé au retour au 0,5, suivi sur la vue la plus haute où il
     reste visible. Vivants, ou morts depuis moins de `limite`."""
     series = {ut: actif.serie(ut) for ut in ms.VUES}
+    series["4h"] = actif.serie("4h")                 # ordre dans une bougie D (retour au 0,5 par la mèche)
 
     def seuils_vue(ut, df):
         def seuils(rng: mr.RangeTCT):
