@@ -1,0 +1,43 @@
+# Vérifier les cours d'actions tels que le scanner les reçoit d'Alpaca (lancement à la main seulement),
+# pour les comparer au graphique TradingView. Rien n'est déposé, aucune notification.
+name: Ranges — vérifier des cours
+
+on:
+  workflow_dispatch:
+    inputs:
+      symboles:
+        description: "Actions, séparées par des virgules"
+        default: "SKYD,JNJ"
+      jours:
+        description: "Jours (AAAA-MM-JJ), séparés par des virgules"
+        default: "2026-10-07,2026-10-13,2026-08-31,2026-09-01"
+      ajustements:
+        description: "Réglages d'ajustement Alpaca, séparés par des points-virgules"
+        default: "split;split,dividend;all"
+
+permissions:
+  contents: read
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+      ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+      SYMBOLES: ${{ inputs.symboles }}
+      JOURS: ${{ inputs.jours }}
+      AJUSTEMENTS: ${{ inputs.ajustements }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Dépendances
+        run: pip install -q -r requirements.txt
+      - name: Cours
+        working-directory: scanner
+        run: python verifier_cours.py --symboles "$SYMBOLES" --jours "$JOURS" --ajustements "$AJUSTEMENTS"
