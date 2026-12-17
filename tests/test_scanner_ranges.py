@@ -273,12 +273,21 @@ def test_note_sur_5_de_la_3e_touche():
     # cours 295,17, 3e touche à 269,75 (haut de la zone de demande), volatilité 4 % par bougie
     chance = sr.chance_d_atteindre(295.17, 269.75, "bas", 0.0405, 14 - 8)
     assert 0.3 < chance < 0.4
-    assert sr.note_sur_5(chance, 14, 8) == 1            # 2/5, moins 1 : le 1/3 ne peut plus être respecté
-    assert sr.note_sur_5(chance, 14, 5) == 2            # la 3e touche peut encore arriver dans le 1/3
+    # note du 17/12/2026 : 1 point par tranche de 10 % de chances d'aller au bout (historique)
+    assert 0.10 < sr.chance_au_bout(chance, 14, 8) < 0.13
+    assert sr.note_sur_5(chance, 14, 8) == 1.0
+    assert sr.note_sur_5(chance, 14, 12) == 1.0         # dernier quart du temps : 30 % de chances en moins
+    assert sr.chance_au_bout(chance, 14, 12) < sr.chance_au_bout(chance, 14, 8)
+    # + 0,5 si le range fait au moins 2 fois le mouvement habituel de l'actif
+    assert sr.note_sur_5(chance, 14, 8, gain=0.30, habituel=0.12) == 1.5
+    assert sr.note_sur_5(chance, 14, 8, gain=0.20, habituel=0.12) == 1.0
+    assert sr.gain_du_range("bas", 120.0, 100.0) == pytest.approx(0.20)
+    assert sr.gain_du_range("haut", 125.0, 100.0) == pytest.approx(0.20)
     assert sr.chance_d_atteindre(260, 269.75, "bas", 0.04, 3) == 1.0       # déjà atteinte
     assert sr.chance_d_atteindre(295.17, 269.75, "bas", 0.04, 0) == 0.0    # plus de temps
     assert sr.chance_d_atteindre(10, 12, "haut", 0.05, 30) > sr.chance_d_atteindre(10, 12, "haut", 0.05, 5)
-    assert sr.note_sur_5(0.99, 14, 2) == 5 and sr.note_sur_5(0.0, 14, 12) == 0
+    assert sr.note_sur_5(0.99, 14, 2) == 4.5 and sr.note_sur_5(0.99, 14, 2, 0.5, 0.1) == 5
+    assert sr.note_sur_5(0.0, 14, 12) == 0
     assert np.isnan(sr.note_sur_5(np.nan, 14, 8))
 
 
@@ -292,6 +301,7 @@ def test_note_dans_la_notification_meilleures_notes_en_haut():
     assert " · distribution" not in lignes[0] and "retour" not in lignes[0]      # le bas, le haut et la note
     assert lignes[1].startswith("• 🆕 KEYS") and lignes[1].endswith("note 1/5")
     assert "| 1/5 |" in sr.ligne_tableau(modele("KEYS", 1.0), "bas")
+    assert sr._note_txt(modele("KEYS", 2.5), "bas") == " · note 2,5/5"
     assert "| — |" in sr.ligne_tableau(ligne(alerte=MAINTENANT, sens="bas"), "bas")
 
 

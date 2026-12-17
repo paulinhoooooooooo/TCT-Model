@@ -335,3 +335,18 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     bas jusqu'au retour au 0,5), pas à la 1re bougie qui atteint le niveau. JNJ 3D : la 3e touche du haut
     est le 16/11/26 ; le 29/10 n'est qu'une bougie qui touche, sans point du Zig Zag. La règle du temps
     (3e touche à l'heure) se mesure entre ces points.
+
+### Changement du 17/12/2026 : nouvelle note sur 5
+
+17. **La note mesure d'abord la chance que le modèle aille au bout** (3e touche avec retour au 0,5, à l'heure),
+    puis le gain :
+    - **4,5 points** : 1 point par 10 % de chance d'aller au bout. La chance vient de l'essai sur
+      l'historique (18 194 modèles, 14 % vont au bout ; `comparer_vues.py --essai note`) : on part de la
+      chance « au hasard » d'atteindre la cible dans le temps qui reste, corrigée par ce qui s'est vraiment
+      passé (`scanner_ranges.AU_BOUT`). Dans le dernier quart du temps, la chance est multipliée par 0,7.
+      Les meilleurs cas de l'historique vont au bout environ 4 fois sur 10 : la note dépasse donc rarement 4.
+    - **+0,5 point** si le gain est intéressant : le range (d'une extrémité à l'autre) fait au moins
+      **2 fois le mouvement habituel** de l'actif sur la même vue (médiane des 20 dernières jambes du Zig Zag,
+      `scanner_ranges.GAIN_INTERESSANT`).
+    - Note arrondie au demi-point (« 2,5/5 »). Remplace l'ancienne note (cible proche + temps, −1 après la
+      moitié du temps).
