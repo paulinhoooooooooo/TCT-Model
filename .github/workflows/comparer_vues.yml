@@ -1,6 +1,7 @@
 # Essais sur l'historique (17/12/2026), lancement à la main seulement :
 #   vues   : compter les touches sur la vue la plus haute (règle actuelle) ou sur la vue où le range est trouvé ;
-#   retour : retour au 0,5 actuel, ou par la mèche (cas PEPE).
+#   retour : retour au 0,5 actuel, ou par la mèche (cas PEPE) ;
+#   note   : situations des modèles qui attendent leur 3e touche et leur suite (calcul de la note).
 # Résultat dans le résumé du passage et en artefact (signaux.csv, resume.md). Aucune notification, rien
 # n'est déposé.
 name: Ranges — comparer les vues (essai)
@@ -11,7 +12,7 @@ on:
       essai:
         description: "Essai à lancer"
         type: choice
-        options: [retour, vues]
+        options: [retour, vues, note]
         default: retour
 
 permissions:

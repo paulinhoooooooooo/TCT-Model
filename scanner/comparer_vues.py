@@ -20,6 +20,12 @@ Pas de zone ni de liquidité ici (pas de cours intraday) : la 3e touche doit att
 Gain en R : entrée au niveau du côté touché, arrêt à la déviation (0,3 de la hauteur), objectif au 0,5
 (+1,67 R) ou de l'autre côté (+3,33 R).
 
+  --essai note   : pour la note des modèles (17/12/2026). À chaque bougie où un modèle attend sa 3e touche
+                   (2 touches + retour au 0,5, à l'heure, comme dans la notification), on note la situation
+                   (temps restant, distance à la cible, volatilité, note actuelle…) et la suite : le modèle
+                   va-t-il au bout (3e touche à l'heure, puis retour au 0,5 avant la mort) ?
+                   Résultat : situations.csv.gz et un résumé par note actuelle, temps écoulé, côté, vue.
+
 Usage (GitHub, secrets Alpaca) : python scanner/comparer_vues.py --essai retour --sortie outputs/comparaison
 """
 
@@ -152,6 +158,118 @@ def analyser(args: tuple) -> tuple[list[dict], dict]:
     return out, comptes
 
 
+def situations(df: pd.DataFrame, rng: mr.RangeTCT, crypto: bool) -> list[dict]:
+    """Bougies où un côté du range est un modèle de la notification (2 touches, retour au 0,5, l'autre côté
+    à 1 touche ou complet, pas trop tard, range d'au moins 10 % ; actions : côté bas seulement), avec ce
+    qu'on sait à la clôture de la bougie et la suite : le modèle va-t-il au bout ?"""
+    o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    n = len(c)
+    lr = np.diff(np.log(c))
+    out = []
+    for cote in mr.COTES:
+        if not crypto and cote == "haut":
+            continue
+        s, autre = rng.cotes[cote], rng.cotes["bas" if cote == "haut" else "haut"]
+        if len(s.barres_touches) < 2 or s.alerte is None:
+            continue
+        b1 = s.barres_touches[0]
+        b2 = sr.barre_de_la_touche(h, l, s.barres_touches, s.alerte, cote, 2)
+        ecart = b2 - b1
+        if ecart <= 0:
+            continue
+        fin = b2 + ecart                                     # dernière bougie pour une 3e touche à l'heure
+        t3 = s.barres_touches[2] if len(s.barres_touches) >= 3 else None
+        if t3 is not None and t3 - b2 <= ecart:
+            haut3, bas3 = niveaux(rng, t3)
+            r05, r1, _ = issue(o, h, l, c, cote, t3, haut3, bas3)
+            succes, autre_cote, touche3 = r05, r1, 1
+        elif t3 is not None or fin <= n - 1 or rng.mort is not None:
+            succes, autre_cote, touche3 = 0, 0, 0            # trop tard, ou mort avant
+        else:
+            succes = autre_cote = touche3 = None             # encore en attente aujourd'hui
+        for t in range(s.alerte, min(fin, n - 1) + 1):
+            if (t3 is not None and t >= t3) or (rng.mort is not None and t >= rng.mort):
+                break
+            k_autre = sum(1 for b in autre.barres_touches if b <= t)
+            if not (k_autre == 1 or k_autre >= mr.TOUCHES_MODELE):
+                continue
+            haut, bas = niveaux(rng, t)
+            if haut / bas - 1 < mr.RANGE_MIN:
+                continue
+            attente, restantes = t - b2, ecart - (t - b2)
+            r = lr[max(0, t - sr.VOLATILITE_BOUGIES):t]
+            vol = float(np.std(r, ddof=1)) if len(r) >= 5 else np.nan
+            cible = bas if cote == "bas" else haut
+            chance = sr.chance_d_atteindre(float(c[t]), cible, cote, vol, restantes)
+            out.append({"le": df["start"].iloc[t], "cote": cote, "ecart_12": ecart, "attente": attente,
+                        "restantes": restantes, "volatilite": vol, "distance": abs(np.log(cible / c[t])),
+                        "position": (c[t] - bas) / (haut - bas), "taille": haut / bas - 1,
+                        "gain_autre_cote": (haut / cible - 1) if cote == "bas" else (1 - bas / cible),
+                        "chance_hasard": chance, "note_actuelle": sr.note_sur_5(chance, ecart, attente),
+                        "touche3": touche3, "succes": succes, "autre_cote": autre_cote})
+    return out
+
+
+def analyser_note(args: tuple) -> tuple[list[dict], dict]:
+    """Situations de tous les modèles d'un actif sur l'historique (vue la plus haute, retour au 0,5 par la
+    mèche : les règles du scanner)."""
+    sym, crypto, series, _essai = args
+    d = series.get("D")
+    comptes = {"ranges": 0}
+    if d is None or len(d) < 60:
+        return [], comptes
+    pivots = {ut: zigzag(x["high"].to_numpy(float), x["low"].to_numpy(float), x["close"].to_numpy(float),
+                         x["open"].to_numpy(float))
+              for ut, x in series.items() if ut in ms.VUES and x is not None and len(x) >= 10}
+    vus, out = {}, []
+    for ut0 in ms.VUES_RECHERCHE:
+        x = series.get(ut0)
+        if x is None or ut0 not in pivots:
+            continue
+        f = len(x) / len(d)
+        for a, b, _mv, ampleur in ms.candidats(x, pivots[ut0], len(x),
+                                               recul_mouvement=max(10, round(mr.RECUL_MAX * f))):
+            if not ms.nouveau_range(vus, a, b):
+                continue
+            ut, a_ut, b_ut = ms.choisir_vue(series, pivots, a, b, ut0)
+            df = series[ut]
+            rng = ms.range_sur_vue(df, pivots[ut], a_ut, b_ut, ms.TYPES[a.type],
+                                   ordre=ms.ordre_depuis(df, *ms.petites_unites(series, ut)))
+            if rng is None:
+                continue
+            comptes["ranges"] += 1
+            for g in situations(df, rng, crypto):
+                out.append({"actif": sym, "crypto": crypto, "vue": ut, "type_range": ms.TYPES[a.type],
+                            "mouvement": ampleur, "debut_range": df["start"].iloc[a_ut.barre], **g})
+    return out, comptes
+
+
+def resume_note(sit: pd.DataFrame, comptes: dict) -> str:
+    """Taux de modèles qui vont au bout, par note actuelle, temps écoulé, côté et vue."""
+    s = sit.dropna(subset=["succes"]).copy()
+    modeles = s.drop_duplicates(["actif", "vue", "debut_range", "cote"])
+    s["temps"] = pd.cut(s["attente"] / s["ecart_12"], [-0.01, 0.25, 0.5, 0.75, 1.0],
+                        labels=["0-25 %", "25-50 %", "50-75 %", "75-100 %"])
+    s["classe"] = np.where(s["crypto"], "crypto", "action") + " " + s["cote"]
+
+    def table(col: str, titre: str) -> list[str]:
+        g = s.groupby(col, observed=True).agg(n=("succes", "size"), bout=("succes", "mean"),
+                                              t3=("touche3", "mean"), autre=("autre_cote", "mean"))
+        lignes = [f"## {titre}", "", "| | Bougies | 3e touche à l'heure | Va au bout (3e touche + 0,5) | Autre côté |",
+                  "|---|---|---|---|---|"]
+        lignes += [f"| {k} | {int(r.n)} | {r.t3:.0%} | {r.bout:.0%} | {r.autre:.0%} |" for k, r in g.iterrows()]
+        return lignes + [""]
+
+    lignes = ["# Note des modèles : ce qui va au bout (essai sur l'historique)", "",
+              f"Ranges suivis : {comptes.get('ranges', 0)}. Modèles (une ligne par côté) : {len(modeles)}, "
+              f"dont {modeles['succes'].mean():.0%} vont au bout. Bougies observées : {len(s)}.", ""]
+    lignes += table("note_actuelle", "Par note actuelle")
+    lignes += table("temps", "Par temps écoulé depuis la 2e touche (part de l'écart 1re → 2e)")
+    lignes += table("classe", "Par classe et côté")
+    lignes += table("vue", "Par vue")
+    return "\n".join(lignes)
+
+
 # =============================================================================
 # Résumé
 # =============================================================================
@@ -210,7 +328,7 @@ def charger(maintenant: pd.Timestamp, essai: str, lot: int = 100) -> list[tuple]
     for i in range(0, len(actions), lot):
         paquet = actions[i:i + lot]
         brut = ap.alpaca_query(http, "bars", paquet, {"timeframe": "1Day", "start": sr.DEBUT_JOUR_ACTIONS,
-                                                      "adjustment": "all"})
+                                                      "adjustment": sr.AJUSTEMENT})
         for s, rows in brut.items():
             if rows:
                 actifs.append(sr.Actif(s, False, sr.journalier_actions(rows), vide, maintenant, http))
@@ -226,7 +344,7 @@ def charger(maintenant: pd.Timestamp, essai: str, lot: int = 100) -> list[tuple]
             cols = ["start", "end", "open", "high", "low", "close"]
             dj = dj.assign(start=dj["t"], end=dj["t"] + pd.Timedelta(days=1))
             d4 = vide
-            if essai == "retour":              # ordre dans une bougie D : 4h Binance depuis 2021
+            if essai in ("retour", "note"):    # ordre dans une bougie D : 4h Binance depuis 2021
                 d4 = sr._cadre(sr.binance_klines(hb, s, "4h", pd.Timestamp(sr.DEBUT_JOUR_CRYPTO, tz="UTC")))
                 d4 = d4.assign(start=d4["t"], end=d4["t"] + pd.Timedelta(hours=4))[cols] if not d4.empty else vide
             actifs.append(sr.Actif(s, True, dj[cols], d4, maintenant, hb))
@@ -235,10 +353,12 @@ def charger(maintenant: pd.Timestamp, essai: str, lot: int = 100) -> list[tuple]
 
 
 def comparer(taches: list[tuple], processus: int = os.cpu_count() or 2) -> tuple[pd.DataFrame, dict]:
-    modes = ESSAIS[taches[0][3]] if taches else {}
-    sig, comptes = [], {m: 0 for m in modes} | {"differents": 0}
+    essai = taches[0][3] if taches else "retour"
+    modes = ESSAIS.get(essai, {})
+    sig, comptes = [], ({m: 0 for m in modes} | {"differents": 0}) if essai in ESSAIS else {"ranges": 0}
+    fonction = analyser_note if essai == "note" else analyser
     with ProcessPoolExecutor(processus) as ex:
-        for k, (s, cpt) in enumerate(ex.map(analyser, taches, chunksize=4), 1):
+        for k, (s, cpt) in enumerate(ex.map(fonction, taches, chunksize=4), 1):
             sig += s
             for m in comptes:
                 comptes[m] += cpt[m]
@@ -250,10 +370,16 @@ def comparer(taches: list[tuple], processus: int = os.cpu_count() or 2) -> tuple
 def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     p.add_argument("--sortie", default="outputs/comparaison")
-    p.add_argument("--essai", choices=sorted(ESSAIS), default="retour")
+    p.add_argument("--essai", choices=sorted(ESSAIS) + ["note"], default="retour")
     args = p.parse_args(argv)
     os.makedirs(args.sortie, exist_ok=True)
     sig, comptes = comparer(charger(pd.Timestamp.now(tz="UTC"), args.essai))
+    if args.essai == "note":
+        sig.to_csv(os.path.join(args.sortie, "situations.csv.gz"), index=False)
+        texte = resume_note(sig, comptes)
+        open(os.path.join(args.sortie, "resume.md"), "w").write(texte + "\n")
+        print(texte)
+        return 0
     sig.to_csv(os.path.join(args.sortie, "signaux.csv"), index=False)
     texte = resume(sig, comptes, args.essai)
     open(os.path.join(args.sortie, "resume.md"), "w").write(texte + "\n")
