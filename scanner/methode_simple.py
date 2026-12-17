@@ -12,10 +12,15 @@ Règles de l'utilisateur (voir docs/REGLES.md, « Changement du 17/12/2026 ») :
      range ; le haut est le sommet du rebond. (Hausse : le sommet le plus haut, puis le creux du repli.)
   3. Le range n'existe que si le prix revient au 0,5 après le rebond (sur le repli qui suit le sommet du
      rebond). Si le prix repart au-delà du rebond sans être revenu au 0,5 : pas de range.
-  4. Vue : on part du D et on monte (2D, 3D, 5D, W, M) tant que le premier range reste visible sur le
-     Zig Zag de la vue (le bas, puis le sommet du rebond, puis un nouveau creux : 2 bougies de suite dans
-     un sens, 2 dans l'autre, puis encore 2 dans le premier sens). À la première vue où il disparaît, on
-     reste sur celle d'en dessous (UI : le range disparaît en 2D, la vue est D).
+  4. Vue : on part de la vue où le range a été trouvé et on monte (2D, 3D, 5D, W, M) tant que le premier
+     range reste visible sur le Zig Zag de la vue (le bas, puis le sommet du rebond, puis un nouveau
+     creux : 2 bougies de suite dans un sens, 2 dans l'autre, puis encore 2 dans le premier sens). À la
+     première vue où il disparaît, on reste sur celle d'en dessous (UI : le range disparaît en 2D, la vue
+     est D).
+  4 bis. Recherche (17/12/2026, 2e changement) : les ranges se cherchent sur le Zig Zag de chaque vue,
+     D, 2D, 3D, 5D et W, pas seulement en D. Un range peut n'exister qu'à partir du 2D : sur IREN, en D,
+     un petit rebond (04/08/26, 42,24) coupe la hausse du 29/07 (28,93) au 12/08 (49,19) ; en 2D, ce
+     rebond disparaît et le range 28,93 → 49,19 apparaît.
   5. Ensuite, sur cette vue, les règles habituelles du range (touches, déviations, décalage à la 2e
      touche, mort quand le corps d'une bougie sort de la déviation : modeles_range._vie).
 """
@@ -32,6 +37,7 @@ from zigzag import Pivot, zigzag
 
 MOUVEMENT_MIN_PCT = 0.10     # baisse (ou hausse) de plus de 10 % avant le range
 VUES = ("D", "2D", "3D", "5D", "W", "M")
+VUES_RECHERCHE = ("D", "2D", "3D", "5D", "W")   # vues où l'on cherche les ranges (17/12/2026)
 JOURS_VUE = {"2D": 2, "3D": 3, "5D": 5}
 RECUL = 500                  # bougies D : ranges dont le bas (ou le haut) est dans les ~2 dernières années
 TYPES = {"bas": "baisse", "haut": "hausse"}
@@ -81,7 +87,7 @@ def bougies_mois(jour: pd.DataFrame, crypto: bool, fuseau: str = "America/New_Yo
 
 
 # =============================================================================
-# Détection sur le Zig Zag D
+# Détection sur le Zig Zag d'une vue
 # =============================================================================
 
 def depart_du_mouvement(p: Pivot, h: np.ndarray, l: np.ndarray, recul: int = mr.RECUL_MAX) -> Optional[tuple[int, float]]:
@@ -105,9 +111,11 @@ def depart_du_mouvement(p: Pivot, h: np.ndarray, l: np.ndarray, recul: int = mr.
 
 
 def candidats(df: pd.DataFrame, pivots: list[Pivot], recul: int = RECUL,
-              mouvement_min: float = MOUVEMENT_MIN_PCT, jambe_min: float = mr.JAMBE_MIN) -> list[tuple]:
-    """Ranges de la méthode sur le Zig Zag D : [(premier point, sommet (ou creux) du rebond,
-    (bougie, prix) du début du mouvement, baisse ou hausse)].
+              mouvement_min: float = MOUVEMENT_MIN_PCT, jambe_min: float = mr.JAMBE_MIN,
+              recul_mouvement: int = mr.RECUL_MAX) -> list[tuple]:
+    """Ranges de la méthode sur le Zig Zag d'une vue : [(premier point, sommet (ou creux) du rebond,
+    (bougie, prix) du début du mouvement, baisse ou hausse)]. `recul` et `recul_mouvement` sont comptés
+    en bougies de cette vue.
 
     Premier point : un creux du Zig Zag, plus bas point d'une baisse de plus de `mouvement_min` (depuis le
     plus haut atteint depuis la dernière fois que le prix était à ce niveau) ; ou l'inverse pour une
@@ -118,7 +126,7 @@ def candidats(df: pd.DataFrame, pivots: list[Pivot], recul: int = RECUL,
     for k, p in enumerate(pivots):
         if p.barre < n - recul or k + 1 >= len(pivots):
             continue
-        mv = depart_du_mouvement(p, h, l)
+        mv = depart_du_mouvement(p, h, l, recul_mouvement)
         if mv is None or mv[1] <= 0:
             continue
         ampleur = (1 - p.prix / mv[1]) if p.type == "bas" else (p.prix / mv[1] - 1)
@@ -147,12 +155,13 @@ def _meme_prix(a: float, b: float) -> bool:
     return abs(a - b) <= 1e-9 * max(abs(a), abs(b), 1.0)
 
 
-def choisir_vue(series: dict, pivots: dict, a: Pivot, b: Pivot) -> tuple[str, Pivot, Pivot]:
-    """Vue la plus haute (D → 2D → 3D → 5D → W → M) où le premier range reste visible sur le Zig Zag :
-    le premier point, le sommet (ou creux) du rebond juste après, puis un nouveau point. On s'arrête à la
-    première vue où il disparaît. Renvoie (vue, premier point, rebond) sur cette vue."""
-    choix = ("D", a, b)
-    for ut in VUES[1:]:
+def choisir_vue(series: dict, pivots: dict, a: Pivot, b: Pivot, depart: str = "D") -> tuple[str, Pivot, Pivot]:
+    """Vue la plus haute (D → 2D → 3D → 5D → W → M), à partir de la vue `depart` où le range a été
+    trouvé, où le premier range reste visible sur le Zig Zag : le premier point, le sommet (ou creux) du
+    rebond juste après, puis un nouveau point. On s'arrête à la première vue où il disparaît. Renvoie
+    (vue, premier point, rebond) sur cette vue."""
+    choix = (depart, a, b)
+    for ut in VUES[VUES.index(depart) + 1:]:
         pv = pivots.get(ut)
         if not pv or series.get(ut) is None or len(series[ut]) < 10:
             break
@@ -207,7 +216,14 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
                    recalcul_vue: Optional[Callable] = None, recul: int = RECUL) -> list[tuple[str, mr.RangeTCT, float]]:
     """Tous les ranges de la méthode pour un actif : [(vue, range, baisse ou hausse avant le range)].
     `series` : {vue: bougies terminées}. `seuils_vue(vue, df)` et `recalcul_vue(vue, df)` renvoient les
-    fonctions de zone et de liquidité de chaque vue (None : sans zone ni liquidité)."""
+    fonctions de zone et de liquidité de chaque vue (None : sans zone ni liquidité).
+
+    Les ranges se cherchent sur chaque vue de VUES_RECHERCHE (D d'abord), puis on monte de vue à partir
+    de celle-ci. `recul` est compté en bougies D et ramené à chaque vue (même durée). Un même range
+    trouvé sur plusieurs vues n'est gardé qu'une fois, sur la vue choisie à partir de la plus petite où il
+    a été trouvé : s'il disparaît en 3D puis réapparaît en W, il reste en 2D (règle de l'UI). Même range :
+    même premier point au même prix (une vue plus haute qui relie le même bas à un rebond plus grand ne
+    fait pas un 2e range : le range de ce bas a disparu sur cette vue, on reste sur celle d'en dessous)."""
     d = series["D"]
     if len(d) < 30:
         return []
@@ -218,15 +234,22 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
                                 x["open"].to_numpy(float))
     out = []
     vus = set()
-    for a, b, _mv, ampleur in candidats(d, pivots["D"], recul):
-        ut, a_ut, b_ut = choisir_vue(series, pivots, a, b)
-        if (ut, a_ut.barre, b_ut.barre) in vus:
+    for ut0 in VUES_RECHERCHE:
+        x = series.get(ut0)
+        if x is None or ut0 not in pivots:
             continue
-        vus.add((ut, a_ut.barre, b_ut.barre))
-        df = series[ut]
-        rng = range_sur_vue(df, pivots[ut], a_ut, b_ut, TYPES[a.type],
-                            seuils_vue(ut, df) if seuils_vue else None,
-                            recalcul_vue(ut, df) if recalcul_vue else None)
-        if rng is not None:
-            out.append((ut, rng, ampleur))
+        f = len(x) / len(d)                        # bougies de la vue par bougie D
+        for a, b, _mv, ampleur in candidats(x, pivots[ut0], max(10, round(recul * f)),
+                                            recul_mouvement=max(10, round(mr.RECUL_MAX * f))):
+            cle = (a.type, a.prix)
+            if cle in vus:
+                continue
+            vus.add(cle)
+            ut, a_ut, b_ut = choisir_vue(series, pivots, a, b, ut0)
+            df = series[ut]
+            rng = range_sur_vue(df, pivots[ut], a_ut, b_ut, TYPES[a.type],
+                                seuils_vue(ut, df) if seuils_vue else None,
+                                recalcul_vue(ut, df) if recalcul_vue else None)
+            if rng is not None:
+                out.append((ut, rng, ampleur))
     return out

@@ -66,6 +66,32 @@ def test_vue_la_plus_haute_ou_le_range_reste_visible():
     assert ms.choisir_vue(series, pivots, a, b)[0] == "D"
 
 
+def test_monter_de_vue_a_partir_de_la_vue_de_recherche():
+    from zigzag import Pivot
+    a, b = Pivot(5, 100.0, "bas", 6), Pivot(7, 110.0, "haut", 8)
+    vu = [Pivot(1, 120.0, "haut", 2), a, b, Pivot(9, 104.0, "bas", 10)]
+    series = {ut: pd.DataFrame({"x": range(20)}) for ut in ms.VUES}
+    # trouvé en 2D (absent du D) : on monte à partir du 2D, jusqu'au 3D ici
+    pivots = {"D": [], "2D": vu, "3D": vu, "5D": [], "W": vu, "M": vu}
+    assert ms.choisir_vue(series, pivots, a, b, "2D")[0] == "3D"
+    assert ms.choisir_vue(series, pivots, a, b, "W")[0] == "M"
+
+
+def test_range_qui_n_existe_qu_a_partir_du_2D():
+    # en D : rien (petites oscillations de 1 %) ; en 2D : baisse de 17 %, rebond, retour au 0,5 (cas IREN)
+    d = barres([100, 101] * 20)
+    deux = barres([125, 124] + BAISSE + REBOND + RETOUR + [106, 108])
+    assert ms.candidats(d, zigzag(d.high, d.low, d.close, d.open)) == []
+    series = {"D": d, "2D": deux, "3D": None, "5D": None, "W": None, "M": None}
+    trouves = ms.ranges_methode(series)
+    baisses = [(ut, round(rng.bas0, 1), round(rng.haut0, 1)) for ut, rng, _ in trouves if rng.type_range == "baisse"]
+    assert baisses == [("2D", 99.8, 110.2)]
+    # le même range retrouvé en W (perdu en 3D) n'est pas compté deux fois : il reste en 2D
+    series.update({"3D": d, "W": deux})
+    baisses = [(ut, round(rng.bas0, 1)) for ut, rng, _ in ms.ranges_methode(series) if rng.type_range == "baisse"]
+    assert baisses == [("2D", 99.8)]
+
+
 def test_bougies_de_2_jours_et_du_mois():
     jour = barres([10, 11, 12, 13, 14], debut="2026-11-29")      # 29/11 -> 03/12
     deux = ms.bougies_n_jours(jour, 2, crypto=False)

@@ -261,3 +261,15 @@ ranges des anciennes règles restent dans le rapport et dans `ranges.csv`.
 7. **Notification** : « Baisse/hausse de 10 % », une puce par modèle, avec la vue quand ce n'est pas le D
    (« · vue W »), le bas et le haut du range, la note. Actions : accumulations seulement ; cryptos : les deux.
    État : `liste_methode` dans `etat_ranges.json` (pour les 🆕).
+
+### Ajout du 17/12/2026 : recherche sur chaque vue, de D à W
+
+8. **Recherche** : les ranges se cherchent sur le Zig Zag de chaque vue, **D, 2D, 3D, 5D et W**, pas
+   seulement en D (même recul dans le temps, ~2 ans). Ensuite, on monte de vue à partir de celle où le
+   range a été trouvé (point 4). Exemple : IREN, hausse du 29/07/26 (28,93) au 12/08/26 (49,19), après une
+   baisse de −34 % : en D, un petit rebond (04/08/26, 42,24) coupe la hausse et le range n'existe pas ; en
+   2D, ce rebond disparaît et le range 28,93 → 49,19 apparaît.
+9. **Un seul range par point de départ** : un bas (ou un haut) déjà pris par un range sur une vue plus petite
+   ne refait pas un range sur une vue plus haute avec un rebond plus grand (règle de l'UI : le range de ce
+   bas a disparu sur cette vue, on reste sur celle d'en dessous). Les vues se lisent dans l'ordre D, 2D, 3D,
+   5D, W.
