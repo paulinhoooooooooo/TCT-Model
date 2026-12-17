@@ -528,10 +528,13 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
             s.alerte = i
             ev.append({"type": "alerte", "barre": i, "cote": k})
 
+    prov_ext = {"haut": None, "bas": None}          # (prix, bougie) : mèche de la déviation revenue dans le range
+
     def provisoire(k: str) -> Optional[float]:
-        """Extrême du décalage en attente (2e touche en déviation, revenue dans le range, point du Zig Zag
-        pas encore validé) : le retour au 0,5 se mesure déjà sur le range décalé (retour par la mèche)."""
-        a, s = attente[k], cotes[k]
+        """Extrême de la mèche de déviation de la 2e touche, une fois le prix revenu dans le range, tant que le
+        décalage n'est pas fait : le retour au 0,5 se mesure déjà sur ce range décalé (retour par la mèche).
+        Connu dès la bougie du retour dans le range (sans attendre le Zig Zag : rien du futur)."""
+        a, s = prov_ext[k], cotes[k]
         if not retour_meche or a is None or decale[k] or s.touches != 2 or s.barres_touches[1] > a[1]:
             return None
         return a[0]
@@ -567,6 +570,9 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
             dev = deviation[k]
             if dev is not None and ((k == "haut" and c[i] <= haut) or (k == "bas" and c[i] >= bas)):
                 deviation[k] = None                              # retour dans le range
+                if retour_meche and (prov_ext[k] is None or (dev[0] > prov_ext[k][0] if k == "haut"
+                                                             else dev[0] < prov_ext[k][0])):
+                    prov_ext[k] = (dev[0], dev[1])
                 if points is None:
                     attente[k] = (dev[0], dev[1], i)
                 else:                                            # un point du Zig Zag dans la déviation ?
