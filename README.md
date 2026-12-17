@@ -2,7 +2,7 @@
 
 Chaque nuit, le scanner passe en revue le **S&P 500, les 13 sociétés de l'Euro Stoxx 50 cotées à
 New York** (ASML, SAP, TotalEnergies…, cours Alpaca en dollars) **et les 20 premières cryptos** (hors monnaies
-stables, cours Binance). Depuis le 17/12/2026, il n'envoie sur le téléphone (ntfy) que les modèles de la **méthode sans BOS** : après une **baisse (ou une hausse) de plus de 10 %**, le range va du point le plus bas (ou haut) au rebond, validé au retour au 0,5 (cherché sur chaque vue de D à W), sur la **vue la plus haute** (D, 2D, 3D, 5D, W, M) où il reste visible ; **2 touches d'un côté suivies d'un retour au 0,5, 3e touche attendue** (accumulations
+stables, cours Binance). Depuis le 17/12/2026, il n'envoie sur le téléphone (ntfy) que les modèles de la **méthode sans BOS** : après une **baisse (ou une hausse) de plus de 10 %**, le range va du point le plus bas (ou haut) au rebond, validé au retour au 0,5 (cherché sur chaque vue de D à W ; retour au 0,5 compté dès qu'une mèche l'atteint), sur la **vue la plus haute** (D, 2D, 3D, 5D, W, M) où il reste visible ; **2 touches d'un côté suivies d'un retour au 0,5, 3e touche attendue** (accumulations
 seulement pour les actions, accumulations et distributions pour les cryptos), avec le nom entre
 parenthèses, 🆕 devant les nouveaux et une **note sur 5** (chance d'aller chercher la 3e touche dans le
 temps qui reste ; meilleures notes en haut). Rien n'est envoyé s'il n'y en a pas. Les autres

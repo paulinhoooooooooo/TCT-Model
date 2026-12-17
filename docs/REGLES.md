@@ -273,3 +273,27 @@ ranges des anciennes règles restent dans le rapport et dans `ranges.csv`.
    ne refait pas un range sur une vue plus haute avec un rebond plus grand (règle de l'UI : le range de ce
    bas a disparu sur cette vue, on reste sur celle d'en dessous). Les vues se lisent dans l'ordre D, 2D, 3D,
    5D, W.
+
+### Essais sur l'historique du 17/12/2026 (`scanner/comparer_vues.py`)
+
+535 actifs (S&P 500 et Euro Stoxx depuis 2016, 20 cryptos depuis 2021). Pour chaque 3e touche à l'heure :
+le prix va-t-il à l'autre côté du range avant que le range meure de ce côté ? Gain en R : entrée au côté
+touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans frais, sans zone ni liquidité.
+
+10. **Vue des touches : on garde la vue la plus haute** où le range reste visible (règle du point 4). Compter
+    les touches sur la vue où le range est trouvé donne moins : +0,23 R par trade au lieu de +0,34 R
+    (+0,16 R au lieu de +0,39 R sur les ranges où les deux vues diffèrent). IREN (short du 22/09/26, vu en 2D
+    mais pas en 3D) est une exception.
+11. **Retour au 0,5 par la mèche** (cas PEPE, `modeles_range.RETOUR_PAR_MECHE`, activé) : après la 2e touche,
+    le retour au 0,5 compte dès qu'une mèche l'atteint, même si le Zig Zag n'y dessine pas de point.
+    - Quand la 2e touche sort en déviation puis revient dans le range, le 0,5 se mesure tout de suite sur le
+      range décalé jusqu'à l'extrême de la mèche, sans attendre que le Zig Zag valide le point (le décalage
+      officiel, lui, attend toujours cette validation).
+    - Dans la bougie même de la touche, l'unité plus petite (D, puis 4h) dit si la mèche vient après le
+      sommet (ou le creux) ; sans cours plus fins, elle ne compte pas.
+    - Exemple : PEPE, 2e touche le 29/10/26 (0,00000568), mèche du 30/10 à 0,00000431 sous le 0,5
+      (0,00000444) ; le Zig Zag D ne la dessine pas (il cherche le creux à partir des bougies rouges du 01 et
+      du 02/11). 3e touche le 10/11.
+    - Essai : 13 540 3e touches à l'heure au lieu de 10 920, +0,37 R par trade au lieu de +0,34 R.
+12. **Règle du temps confirmée** : 3e touche à l'heure +0,34 R, trop tard +0,24 R. **Actions : achats
+    seulement, confirmé** : côté bas +0,72 R, côté haut +0,06 R.

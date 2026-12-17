@@ -73,8 +73,10 @@ EXTENSION = 0.3          # niveaux -0,3 et 1,3
 # Retour au 0,5 par la mèche (essai du 17/12/2026, cas PEPE) : après la 2e touche, le retour au 0,5 compte dès
 # qu'une mèche l'atteint, même si le Zig Zag ne le dessine pas ; mesuré par rapport au range décalé, dès la
 # bougie du nouvel extrême ; dans la bougie de la touche elle-même, l'unité plus petite dit si la mèche vient
-# après le sommet (ou le creux). Désactivé tant que l'essai sur l'historique n'a pas tranché.
-RETOUR_PAR_MECHE = False
+# après le sommet (ou le creux). Activé le 17/12/2026 après l'essai sur l'historique (comparer_vues.py
+# --essai retour, 535 actifs) : 13 540 3e touches à l'heure au lieu de 10 920, gain moyen +0,37 R au lieu
+# de +0,34 R (objectif : l'autre côté du range).
+RETOUR_PAR_MECHE = True
 MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture ou clôture) sort de la déviation
 LIMITE_LIQUIDITE = 0.25  # le niveau de liquidité doit être entre 0 et 0,25 (ou 0,75 et 1)
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
