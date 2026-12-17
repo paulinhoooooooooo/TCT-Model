@@ -324,8 +324,14 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
 
 ### Correction du 17/12/2026 : cours comme sur TradingView
 
-15. **Cours des actions ajustés des divisions seulement, pas des dividendes** (`scanner_ranges.AJUSTEMENT`),
-    comme le graphique TradingView par défaut. Avant, Alpaca ajustait aussi les dividendes et distributions :
-    sur SKYD (distribution du 14/10/26), tous les cours d'avant étaient multipliés par 0,76 ; le bas du
-    07/10/26 tombait à 6,60 au lieu de 8,65, et la notification montrait un faux range « bas 07/10/26 →
-    haut 14/10/26 ».
+15. **Cours des actions ajustés des divisions et des dividendes, pas des scissions**
+    (`scanner_ranges.AJUSTEMENT = "split,dividend"`), comme le graphique TradingView de l'utilisateur.
+    - Avant (« all »), la scission de SKYD du 14/10/26 multipliait tous ses cours d'avant par 0,76 : le bas
+      du 07/10/26 tombait à 6,60 au lieu de 8,65, et la notification montrait un faux range « bas 07/10/26 →
+      haut 14/10/26 ».
+    - Sans les dividendes, JNJ était décalé de 0,5 % : bas du 13/10/26 à 245,17 au lieu de 243,95.
+    - Vérification : workflow « Ranges — vérifier des cours » (`scanner/verifier_cours.py`).
+16. **Une touche se date au point du Zig Zag « 2 bougies »** qui termine sa jambe (le plus haut ou le plus
+    bas jusqu'au retour au 0,5), pas à la 1re bougie qui atteint le niveau. JNJ 3D : la 3e touche du haut
+    est le 16/11/26 ; le 29/10 n'est qu'une bougie qui touche, sans point du Zig Zag. La règle du temps
+    (3e touche à l'heure) se mesure entre ces points.

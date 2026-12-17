@@ -92,6 +92,20 @@ def issue(o, h, l, c, cote: str, t3: int, haut: float, bas: float) -> tuple[Opti
     return r05, r1, len(c) - 1 - t3
 
 
+def point_de_la_touche(h, l, rng: mr.RangeTCT, cote: str, t: int) -> int:
+    """Bougie du point d'une touche qui commence à la bougie t : le plus haut (ou le plus bas) de la jambe
+    jusqu'au retour au 0,5 (ou jusqu'à la mort du range), là où le Zig Zag « 2 bougies » place le point.
+    Règle du 17/12/2026 : une touche se date à ce point, pas à la 1re bougie qui atteint le niveau."""
+    haut, bas = niveaux(rng, t)
+    fin = rng.mort if rng.mort is not None else len(h)
+    for j in range(t, fin):
+        if (cote == "haut" and l[j] <= (haut + bas) / 2) or (cote == "bas" and h[j] >= (haut + bas) / 2):
+            fin = j + 1
+            break
+    seg = h[t:fin] if cote == "haut" else l[t:fin]
+    return t + int(np.argmax(seg) if cote == "haut" else np.argmin(seg)) if len(seg) else t
+
+
 def signaux(df: pd.DataFrame, rng: mr.RangeTCT, d: pd.DataFrame) -> list[dict]:
     """3e touches (côté complet) d'un range, avec leur suite sur la vue, et en D (à partir de la fin de la
     bougie de la 3e touche : même arrêt pour les deux façons)."""
@@ -102,13 +116,17 @@ def signaux(df: pd.DataFrame, rng: mr.RangeTCT, d: pd.DataFrame) -> list[dict]:
         s = rng.cotes[cote]
         if s.complet is None or len(s.barres_touches) < 3:
             continue
-        t1, t2, t3 = s.barres_touches[:3]
+        t1, t3 = s.barres_touches[0], s.barres_touches[2]
         haut, bas = niveaux(rng, t3)
+        # 2e et 3e touches datées au point de la touche (bout de la jambe, Zig Zag 2 bougies), pas à la
+        # 1re bougie qui atteint le niveau (JNJ 3D : 3e touche le 16/11/26, pas le 29/10)
+        t2 = sr.barre_de_la_touche(h, l, s.barres_touches, s.alerte, cote, 2)
+        t3x = point_de_la_touche(h, l, rng, cote, t3)
         r05, r1, duree = issue(o, h, l, c, cote, t3, haut, bas)
         j = int(d["start"].searchsorted(df["end"].iloc[t3], side="left"))
         r05d, r1d, _ = issue(od, hd, ld, cd, cote, j - 1, haut, bas)
-        out.append({"cote": cote, "le": df["start"].iloc[t3], "a_l_heure": (t3 - t2) <= (t2 - t1),
-                    "ecart_12": t2 - t1, "attente_23": t3 - t2, "milieu": r05, "autre_cote": r1,
+        out.append({"cote": cote, "le": df["start"].iloc[t3], "a_l_heure": (t3x - t2) <= (t2 - t1),
+                    "ecart_12": t2 - t1, "attente_23": t3x - t2, "milieu": r05, "autre_cote": r1,
                     "milieu_d": r05d, "autre_cote_d": r1d, "bougies": duree, "haut": haut, "bas": bas})
     return out
 
@@ -179,7 +197,7 @@ def situations(df: pd.DataFrame, rng: mr.RangeTCT, crypto: bool) -> list[dict]:
             continue
         fin = b2 + ecart                                     # dernière bougie pour une 3e touche à l'heure
         t3 = s.barres_touches[2] if len(s.barres_touches) >= 3 else None
-        if t3 is not None and t3 - b2 <= ecart:
+        if t3 is not None and point_de_la_touche(h, l, rng, cote, t3) - b2 <= ecart:
             haut3, bas3 = niveaux(rng, t3)
             r05, r1, _ = issue(o, h, l, c, cote, t3, haut3, bas3)
             succes, autre_cote, touche3 = r05, r1, 1

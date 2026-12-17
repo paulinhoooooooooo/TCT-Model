@@ -57,10 +57,11 @@ UTS = ("D",)                   # W retiré le 11/11/2026, 4h retiré le 02/12/20
 MINUTES = {"4h": 240, "1h": 60, "30m": 30, "15m": 15, "5m": 5}
 DEBUT_JOUR_ACTIONS = "2016-01-01"
 DEBUT_JOUR_CRYPTO = "2021-01-01"
-# Cours Alpaca ajustés des divisions d'actions seulement, pas des dividendes (17/12/2026), comme le
-# graphique TradingView par défaut. Avant : "all" ; SKYD (distribution du 14/10/26) avait tous ses cours
-# d'avant multipliés par 0,76 : bas du 07/10/26 à 6,60 au lieu de 8,65, d'où un faux range.
-AJUSTEMENT = "split"
+# Cours Alpaca ajustés des divisions et des dividendes, pas des scissions (17/12/2026) : comme le graphique
+# TradingView de l'utilisateur. Avec "all", la scission de SKYD (14/10/26) multipliait tous ses cours
+# d'avant par 0,76 (bas du 07/10/26 à 6,60 au lieu de 8,65 : faux range). Sans les dividendes, JNJ était
+# décalé de 0,5 % (bas du 13/10/26 à 245,17 au lieu de 243,95).
+AJUSTEMENT = "split,dividend"
 HISTO_4H_JOURS = 200       # profondeur de l'historique 4 heures (≈ 270 bougies 4h pour une action)
 HISTO_4H_CRYPTO = 365      # la crypto tient en une seule requête groupée
 TRAVAILLEURS = 4           # téléchargements en parallèle (débit Alpaca partagé : 200 requêtes / min)
