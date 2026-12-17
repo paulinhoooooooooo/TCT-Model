@@ -311,3 +311,13 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     - Essai local sur 28 actions : 36 modèles au lieu de 23.
     - Deux ranges partis de points différents qui finissent avec le même haut et le même bas (après
       décalage) s'affichent tous les deux (choix du 17/12/2026 ; EXC, ECHO, MPWR, PANW).
+
+### Ajout du 17/12/2026 : zone et liquidité dans le quart du range
+
+14. **La zone (ou la liquidité) qui compte pour la 3e touche est dans le quart du range côté touche** :
+    entre le bas et 0,25 du bas (la moitié de la moitié basse), ou entre le haut et 0,25 du haut.
+    Une zone qui dépasse ce quart ne compte pas ; la 3e touche doit alors aller jusqu'au bas (ou au haut),
+    ou à une liquidité dans le quart (`modeles_range.QUART_SEUIL`). Avant : la zone devait seulement rester
+    du bon côté du 0,5 ; la liquidité était déjà limitée au quart.
+    - Exemple : ECHO 3D, range 79,60 – 100,90, quart du bas à 84,93. La zone de demande 79,60 – 86,58
+      dépasse le quart : la cible de la 3e touche devient le bas (79,60), la note passe de 4/5 à 2/5.

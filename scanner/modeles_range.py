@@ -99,6 +99,7 @@ CASCADES = {
 CASCADES.update({ut: ["D", "4h", "1h", "30m", "15m", "5m"] for ut in ("2D", "3D", "5D")})
 CASCADES["M"] = ["W", "D", "4h", "1h", "30m", "15m", "5m"]
 COTES = ("haut", "bas")
+QUART_SEUIL = 0.25    # zone et liquidité de la 3e touche : dans le quart du range côté touche
 MODELE = {"haut": "distribution", "bas": "accumulation"}
 
 # barres(ut, debut, fin) -> DataFrame [start, end, open, high, low, close] (horodatages UTC),
@@ -133,15 +134,18 @@ class Seuil:
 
     def prix(self, cote: str, extreme: float, milieu: float) -> float:
         """Prix à atteindre (mèche ou clôture) : le plus proche du milieu parmi zone, liquidité et
-        extrême, en restant du bon côté du milieu."""
+        extrême, sans sortir du quart du range côté touche (17/12/2026) : entre le bas et 0,25 du bas
+        (la moitié de la moitié basse), ou entre le haut et 0,25 du haut. Une zone qui dépasse ce quart
+        ne compte pas (avant : elle devait seulement rester du bon côté du milieu)."""
+        quart = extreme + 2 * QUART_SEUIL * (milieu - extreme)     # 0,25 du range côté touche
         prix = [extreme]
         if self.zone is not None:
             prix.append(self.zone.bas if cote == "haut" else self.zone.haut)
         if self.liquidite is not None:
             prix.append(self.liquidite.prix)
         if cote == "haut":
-            return min(p for p in prix if p > milieu) if any(p > milieu for p in prix) else extreme
-        return max(p for p in prix if p < milieu) if any(p < milieu for p in prix) else extreme
+            return min(p for p in prix if p >= quart)
+        return max(p for p in prix if p <= quart)
 
 
 @dataclass

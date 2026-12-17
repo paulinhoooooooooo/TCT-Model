@@ -170,6 +170,17 @@ def test_seuil_du_mauvais_cote_du_milieu_ignore():
     assert s.prix("bas", 100.0, milieu=110.0) == 100.0
 
 
+def test_zone_et_liquidite_seulement_dans_le_quart_du_range():
+    # range 100 → 120, milieu 110 : quart du haut entre 115 et 120, quart du bas entre 100 et 105
+    t = pd.Timestamp("2026-01-01", tz="UTC")
+    assert mr.Seuil(zone=mr.Zone("D", 113.0, 120.0, t)).prix("haut", 120.0, 110.0) == 120.0   # dépasse 0,25
+    assert mr.Seuil(zone=mr.Zone("D", 116.0, 120.0, t)).prix("haut", 120.0, 110.0) == 116.0
+    assert mr.Seuil(zone=mr.Zone("D", 100.0, 107.0, t)).prix("bas", 100.0, 110.0) == 100.0    # cas ECHO
+    assert mr.Seuil(zone=mr.Zone("D", 100.0, 104.0, t)).prix("bas", 100.0, 110.0) == 104.0
+    assert mr.Seuil(liquidite=mr.Liquidite("4h", 106.0, t)).prix("bas", 100.0, 110.0) == 100.0
+    assert mr.Seuil(liquidite=mr.Liquidite("4h", 103.0, t)).prix("bas", 100.0, 110.0) == 103.0
+
+
 # --- Zones d'offre / de demande et liquidité : cascade d'unités de temps ---------------------------
 
 def source(series: dict):
