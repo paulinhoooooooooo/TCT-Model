@@ -297,3 +297,15 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     - Essai : 13 540 3e touches à l'heure au lieu de 10 920, +0,37 R par trade au lieu de +0,34 R.
 12. **Règle du temps confirmée** : 3e touche à l'heure +0,34 R, trop tard +0,24 R. **Actions : achats
     seulement, confirmé** : côté bas +0,72 R, côté haut +0,06 R.
+
+### Ajout du 17/12/2026 : même creux, autre sommet
+
+13. **Un range par creux ET par sommet** : deux ranges qui partent du même creux (ou du même sommet) mais
+    vont à un rebond différent s'affichent tous les deux, chacun sur sa vue. Avant, seul celui de la plus
+    petite vue était gardé.
+    - Exemple : ANET, creux 135,13 (11/05/26). En D, range jusqu'à 177,48, mort le 05/08/26. En 5D, range
+      jusqu'à 217,41, encore vivant : il n'était pas affiché.
+    - Deux rebonds à moins de 2 % de la hauteur du range l'un de l'autre comptent comme le même sommet
+      (`methode_simple.MEME_SOMMET`) : un seul range.
+    - Le même range retrouvé sur une vue plus haute (même creux, même sommet) reste affiché une seule fois.
+    - Essai local sur 28 actions : 36 modèles au lieu de 23.

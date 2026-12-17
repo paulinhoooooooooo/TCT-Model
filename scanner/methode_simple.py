@@ -21,6 +21,10 @@ Règles de l'utilisateur (voir docs/REGLES.md, « Changement du 17/12/2026 ») :
      D, 2D, 3D, 5D et W, pas seulement en D. Un range peut n'exister qu'à partir du 2D : sur IREN, en D,
      un petit rebond (04/08/26, 42,24) coupe la hausse du 29/07 (28,93) au 12/08 (49,19) ; en 2D, ce
      rebond disparaît et le range 28,93 → 49,19 apparaît.
+  4 ter. Un range par premier point ET par rebond (17/12/2026, 3e changement) : deux ranges qui partent du
+     même creux (ou sommet) mais vont à un rebond différent s'affichent tous les deux, chacun sur sa vue.
+     ANET : creux 135,13 → 177,48 en D (mort le 05/08/26) et 135,13 → 217,41 en 5D (vivant). Deux rebonds
+     à moins de 2 % de la hauteur du range l'un de l'autre sont le même sommet (MEME_SOMMET).
   5. Ensuite, sur cette vue, les règles habituelles du range (touches, déviations, décalage à la 2e
      touche, mort quand le corps d'une bougie sort de la déviation : modeles_range._vie).
 """
@@ -41,6 +45,7 @@ VUES_RECHERCHE = ("D", "2D", "3D", "5D", "W")   # vues où l'on cherche les rang
 JOURS_VUE = {"2D": 2, "3D": 3, "5D": 5}
 RECUL = 500                  # bougies D : ranges dont le bas (ou le haut) est dans les ~2 dernières années
 TYPES = {"bas": "baisse", "haut": "hausse"}
+MEME_SOMMET = 0.02           # deux rebonds à moins de 2 % de la hauteur du range : même sommet, même range
 COLONNES = ["start", "end", "open", "high", "low", "close"]
 
 
@@ -155,6 +160,17 @@ def _meme_prix(a: float, b: float) -> bool:
     return abs(a - b) <= 1e-9 * max(abs(a), abs(b), 1.0)
 
 
+def nouveau_range(vus: dict, a: Pivot, b: Pivot) -> bool:
+    """Un range par premier point et par rebond. `vus` : {(type, prix du premier point): [rebonds gardés]},
+    mis à jour ici. False : ce range (même premier point, rebond à moins de MEME_SOMMET de la hauteur d'un
+    rebond déjà gardé) a déjà été trouvé sur une vue plus petite."""
+    rebonds = vus.setdefault((a.type, a.prix), [])
+    if any(abs(b.prix - r) <= MEME_SOMMET * abs(b.prix - a.prix) for r in rebonds):
+        return False
+    rebonds.append(b.prix)
+    return True
+
+
 def choisir_vue(series: dict, pivots: dict, a: Pivot, b: Pivot, depart: str = "D") -> tuple[str, Pivot, Pivot]:
     """Vue la plus haute (D → 2D → 3D → 5D → W → M), à partir de la vue `depart` où le range a été
     trouvé, où le premier range reste visible sur le Zig Zag : le premier point, le sommet (ou creux) du
@@ -264,8 +280,8 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
     de celle-ci. `recul` est compté en bougies D et ramené à chaque vue (même durée). Un même range
     trouvé sur plusieurs vues n'est gardé qu'une fois, sur la vue choisie à partir de la plus petite où il
     a été trouvé : s'il disparaît en 3D puis réapparaît en W, il reste en 2D (règle de l'UI). Même range :
-    même premier point au même prix (une vue plus haute qui relie le même bas à un rebond plus grand ne
-    fait pas un 2e range : le range de ce bas a disparu sur cette vue, on reste sur celle d'en dessous)."""
+    même premier point et même rebond (nouveau_range). Une vue plus haute qui relie le même bas à un
+    autre rebond donne un 2e range, affiché lui aussi (ANET, 17/12/2026)."""
     d = series["D"]
     if len(d) < 30:
         return []
@@ -275,7 +291,7 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
             pivots[ut] = zigzag(x["high"].to_numpy(float), x["low"].to_numpy(float), x["close"].to_numpy(float),
                                 x["open"].to_numpy(float))
     out = []
-    vus = set()
+    vus: dict = {}
     for ut0 in VUES_RECHERCHE:
         x = series.get(ut0)
         if x is None or ut0 not in pivots:
@@ -283,10 +299,8 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
         f = len(x) / len(d)                        # bougies de la vue par bougie D
         for a, b, _mv, ampleur in candidats(x, pivots[ut0], max(10, round(recul * f)),
                                             recul_mouvement=max(10, round(mr.RECUL_MAX * f))):
-            cle = (a.type, a.prix)
-            if cle in vus:
+            if not nouveau_range(vus, a, b):
                 continue
-            vus.add(cle)
             ut, a_ut, b_ut = choisir_vue(series, pivots, a, b, ut0)
             df = series[ut]
             rng = range_sur_vue(df, pivots[ut], a_ut, b_ut, TYPES[a.type],

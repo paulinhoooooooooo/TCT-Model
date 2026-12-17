@@ -118,7 +118,7 @@ def analyser(args: tuple) -> tuple[list[dict], dict]:
     pivots = {ut: zigzag(x["high"].to_numpy(float), x["low"].to_numpy(float), x["close"].to_numpy(float),
                          x["open"].to_numpy(float))
               for ut, x in series.items() if ut in ms.VUES and x is not None and len(x) >= 10}
-    vus, out = set(), []
+    vus, out = {}, []
     for ut0 in ms.VUES_RECHERCHE:
         x = series.get(ut0)
         if x is None or ut0 not in pivots:
@@ -126,9 +126,8 @@ def analyser(args: tuple) -> tuple[list[dict], dict]:
         f = len(x) / len(d)
         for a, b, _mv, ampleur in ms.candidats(x, pivots[ut0], len(x),
                                                recul_mouvement=max(10, round(mr.RECUL_MAX * f))):
-            if (a.type, a.prix) in vus:
+            if not ms.nouveau_range(vus, a, b):
                 continue
-            vus.add((a.type, a.prix))
             ut, a_ut, b_ut = ms.choisir_vue(series, pivots, a, b, ut0)
             choix = {"haute": (ut, a_ut, b_ut), "trouvee": (ut0, a, b)}
             res, deja = {}, {}

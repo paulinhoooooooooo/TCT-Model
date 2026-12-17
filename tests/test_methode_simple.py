@@ -92,6 +92,21 @@ def test_range_qui_n_existe_qu_a_partir_du_2D():
     assert baisses == [("2D", 99.8)]
 
 
+def test_meme_creux_autre_sommet_sur_une_vue_plus_haute():
+    # cas ANET : en D, creux 99,8 → rebond 110,2 ; en 2D, même creux → rebond 116,2. Deux ranges affichés.
+    d = barres([125] * 10 + [125, 124] + BAISSE + REBOND + RETOUR + [106, 108])        # 30 bougies D au moins
+    deux = barres([125, 124] + BAISSE + [102, 104, 106, 108, 110, 112, 114, 116] + [113, 110, 107.5] + [110, 112])
+    series = {"D": d, "2D": deux, "3D": None, "5D": None, "W": None, "M": None}
+    baisses = [(ut, round(rng.bas0, 1), round(rng.haut0, 1)) for ut, rng, _ in ms.ranges_methode(series)
+               if rng.type_range == "baisse"]
+    assert baisses == [("D", 99.8, 110.2), ("2D", 99.8, 116.2)]
+    # rebond presque au même prix (110,3 au lieu de 110,2) : même sommet, un seul range
+    deux = barres([125, 124] + BAISSE + REBOND[:-1] + [110.1] + RETOUR + [106, 108])
+    series["2D"] = deux
+    baisses = [(ut, round(rng.haut0, 1)) for ut, rng, _ in ms.ranges_methode(series) if rng.type_range == "baisse"]
+    assert baisses == [("D", 110.2)]
+
+
 def test_bougies_de_2_jours_et_du_mois():
     jour = barres([10, 11, 12, 13, 14], debut="2026-11-29")      # 29/11 -> 03/12
     deux = ms.bougies_n_jours(jour, 2, crypto=False)
