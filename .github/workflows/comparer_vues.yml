@@ -1,0 +1,45 @@
+# Essai sur l'historique (17/12/2026) : compter les touches sur la vue la plus haute (règle actuelle) ou
+# sur la vue où le range a été trouvé ? Lancement à la main seulement ; résultat dans le résumé du passage
+# et en artefact (signaux.csv, resume.md). Aucune notification, rien n'est déposé.
+name: Ranges — comparer les vues (essai)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  comparer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+      ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Dépendances
+        run: pip install -q -r requirements.txt
+
+      - name: Comparaison
+        working-directory: scanner
+        run: python comparer_vues.py --sortie ../outputs/comparaison
+
+      - name: Résumé
+        if: always()
+        run: cat outputs/comparaison/resume.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparaison-vues
+          path: outputs/comparaison/
+          if-no-files-found: ignore
