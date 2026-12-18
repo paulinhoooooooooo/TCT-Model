@@ -385,3 +385,8 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     de 15 % en dessous. Si le 3e point est plus haut que le 2e (plus bas pour une distribution), la règle ne
     s'applique pas. Exemple : AXON 3D, 2e point 339,01, 3e point 289,69, cours 391,94 (+35 %) : caché.
     Le rapport garde l'information (`bas_sl_trop_loin`).
+25. **Cours actuel = dernière clôture D**, même pour une vue plus haute (18/12/2026). Avant, en W (ou 2D,
+    3D, 5D), le scanner prenait la clôture de la dernière bougie terminée de la vue : jusqu'à une semaine
+    de retard. Le retour au-delà du 0,25 après la 3e touche se vérifie aussi sur les bougies D récentes.
+    Exemple BE W : 3e touche le 11/12/26 sur la liquidité à 173,10 (1h), 0,25 à 178,25. La semaine
+    terminée clôturait à 175,94 (note 5,5/5), mais le 16/12 le cours était à 192,02 : modèle terminé.

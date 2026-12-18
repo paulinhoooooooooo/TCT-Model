@@ -598,12 +598,27 @@ def note_sur_5(chance: float, ecart: float, attente: float, gain: float = np.nan
     return note
 
 
-def repasse_le_quart(df: pd.DataFrame, barre: int, cote: str, haut: float, bas: float) -> bool:
+def plus_recentes(df: pd.DataFrame, jour: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """Bougies D terminées après la dernière bougie terminée de la vue (la semaine en cours en vue W, par
+    exemple) : le prix a pu bouger depuis (BE W, 18/12/2026)."""
+    if jour is None or jour.empty or df.empty:
+        return df.iloc[0:0]
+    return jour[jour["start"] >= df["end"].iloc[-1]]
+
+
+def cours_actuel(df: pd.DataFrame, jour: Optional[pd.DataFrame]) -> float:
+    """Dernier cours connu : la clôture de la bougie terminée la plus récente, de la vue ou en D."""
+    recentes = plus_recentes(df, jour)
+    return float(recentes["close"].iloc[-1]) if len(recentes) else float(df["close"].iloc[-1])
+
+
+def repasse_le_quart(df: pd.DataFrame, barre: int, cote: str, haut: float, bas: float,
+                     jour: Optional[pd.DataFrame] = None) -> bool:
     """Après la 3e touche (bougie `barre`), le prix est-il reparti au-delà du 0,25 de son côté (la moitié
     de la moitié du range : bas + 25 % de la hauteur, ou haut − 25 %) ? Mèches ; pour la bougie de la touche
     elle-même, la clôture (on ne sait pas si sa mèche est venue avant ou après la touche)."""
     quart = bas + mr.QUART_SEUIL * (haut - bas) if cote == "bas" else haut - mr.QUART_SEUIL * (haut - bas)
-    apres = df.iloc[barre + 1:]
+    apres = pd.concat([df.iloc[barre + 1:][["high", "low"]], plus_recentes(df, jour)[["high", "low"]]])
     if cote == "bas":
         return bool(df["close"].iloc[barre] >= quart or (apres["high"] >= quart).any())
     return bool(df["close"].iloc[barre] <= quart or (apres["low"] <= quart).any())
@@ -633,7 +648,10 @@ def note_touche_faite(ecart: float, delai: float, gain: float = np.nan) -> float
 def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     """Une ligne du rapport pour un range."""
     niv = mr.niveaux(rng.haut, rng.bas)
-    dernier = float(df["close"].iloc[-1])
+    # Cours : la dernière clôture D si elle est plus récente que la dernière bougie terminée de la vue
+    # (en W, la semaine en cours compte déjà ; 18/12/2026)
+    jour = actif.serie("D") if ut not in ("D", "4h") else None
+    dernier = cours_actuel(df, jour)
     hauteur = rng.haut - rng.bas
     ligne = {
         "actif": actif.symbole, "classe": "crypto" if actif.crypto else "action", "ut": ut,
@@ -693,7 +711,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         c = s.complet
         b3 = barre_extreme_apres(df["high"].values, df["low"].values, c, (rng.haut + rng.bas) / 2, cote)
         touchee = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
-                   and b3 - b2 <= b2 - b1 and not repasse_le_quart(df, c, cote, rng.haut, rng.bas))
+                   and b3 - b2 <= b2 - b1 and not repasse_le_quart(df, c, cote, rng.haut, rng.bas, jour))
         prix_point = df["low"] if cote == "bas" else df["high"]
         p2 = float(prix_point.iloc[b2]) if b2 is not None else np.nan
         p3 = float(prix_point.iloc[b3]) if b3 is not None and c is not None else np.nan

@@ -295,6 +295,14 @@ def test_3e_touche_faite_tant_que_le_prix_reste_dans_le_quart():
     assert not sr.repasse_le_quart(df, 2, "bas", 140, 100)
     assert sr.repasse_le_quart(df.assign(high=[121, 113, 105, 106, 110.5]), 2, "bas", 140, 100)
     assert sr.repasse_le_quart(df.assign(close=[119, 105, 111, 104, 108]), 2, "bas", 140, 100)
+    # la vue n'a pas encore terminé sa bougie suivante, mais une bougie D récente est passée au-dessus du 0,25
+    df["start"] = pd.date_range("2026-11-02", periods=5, freq="7D", tz="UTC")
+    df["end"] = df["start"] + pd.Timedelta(days=5)
+    jour = pd.DataFrame({"start": [df["end"].iloc[-1] + pd.Timedelta(days=2)], "end": [df["end"].iloc[-1] + pd.Timedelta(days=3)],
+                         "open": [108.0], "high": [111.0], "low": [107.0], "close": [110.5]})
+    assert not sr.repasse_le_quart(df, 2, "bas", 140, 100) and sr.repasse_le_quart(df, 2, "bas", 140, 100, jour)
+    assert sr.cours_actuel(df, jour) == 110.5 and sr.cours_actuel(df, None) == 108
+    assert sr.cours_actuel(df, jour.assign(start=df["start"].iloc[-1])) == 108   # bougie D déjà dans la vue
     # côté haut : le 0,25 du haut est à 130
     dh = pd.DataFrame({"open": [130, 138], "high": [141, 139], "low": [129, 131], "close": [139, 135]})
     assert not sr.repasse_le_quart(dh, 0, "haut", 140, 100)
