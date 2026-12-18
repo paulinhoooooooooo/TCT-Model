@@ -379,9 +379,9 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
 23. **« 3e touche faite le … » donne le point du Zig Zag** (le plus bas de la jambe jusqu'au retour au 0,5),
     comme la règle 16, et c'est lui qui compte pour l'heure et la note. AXON 3D : 19/11/26 (avant : 25/09/26,
     la 1re bougie entrée dans la zone).
-24. **3e touche faite : pas affiché si le stop serait à plus de 15 %** (`scanner_ranges.SL_MAX`, 18/12/2026).
-    Le stop se place sous le 3e point s'il est plus bas que le 2e, sinon sous le 2e point (le plus bas des
-    deux). Si le cours est à plus de 15 % au-dessus de ce point, le modèle n'est plus affiché : trop loin
-    pour entrer. Pour une distribution (cryptos) : au-dessus du plus haut des deux points, cours à plus de
-    15 % en dessous. Exemple : AXON 3D, 2e point 339,01, 3e point 289,69, cours 391,94 (+35 %) : caché.
-    Le fichier du rapport garde l'information (`bas_sl_trop_loin`).
+24. **3e point plus bas que le 2e : pas affiché si le cours est à plus de 15 % au-dessus de ce 3e point**
+    (`scanner_ranges.SL_MAX`, 18/12/2026). Le stop se place sous le 3e point : au-delà de 15 %, il serait
+    trop loin pour entrer. Pour une distribution (cryptos) : 3e point plus haut que le 2e et cours à plus
+    de 15 % en dessous. Si le 3e point est plus haut que le 2e (plus bas pour une distribution), la règle ne
+    s'applique pas. Exemple : AXON 3D, 2e point 339,01, 3e point 289,69, cours 391,94 (+35 %) : caché.
+    Le rapport garde l'information (`bas_sl_trop_loin`).

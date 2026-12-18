@@ -308,11 +308,9 @@ def test_sl_trop_loin_quand_le_3e_point_est_plus_bas_que_le_2e():
     # accumulation : 2e point à 100, 3e point à 90 (plus bas) ; au-delà de 103,5 (90 + 15 %) on n'affiche plus
     assert not sr.sl_trop_loin("bas", 103.0, 100.0, 90.0)
     assert sr.sl_trop_loin("bas", 104.0, 100.0, 90.0)
-    # 3e point plus haut que le 2e : le stop va sous le 2e point (100) ; au-delà de 115 on n'affiche plus
-    assert not sr.sl_trop_loin("bas", 114.0, 100.0, 105.0) and sr.sl_trop_loin("bas", 116.0, 100.0, 105.0)
+    assert not sr.sl_trop_loin("bas", 130.0, 100.0, 105.0)     # 3e point plus haut que le 2e : pas concerné
     # distribution (cryptos) : 3e point plus haut que le 2e, cours à plus de 15 % en dessous
     assert sr.sl_trop_loin("haut", 95.0, 100.0, 110.0) and not sr.sl_trop_loin("haut", 97.0, 100.0, 110.0)
-    assert sr.sl_trop_loin("haut", 85.0, 100.0, 95.0) and not sr.sl_trop_loin("haut", 88.0, 100.0, 95.0)
     assert not sr.sl_trop_loin("bas", np.nan, 100.0, 90.0)
 
 
