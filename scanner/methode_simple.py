@@ -171,6 +171,18 @@ def nouveau_range(vus: dict, a: Pivot, b: Pivot) -> bool:
     return True
 
 
+def vues_du_trait(pivots: dict, a: Pivot, b: Pivot) -> tuple:
+    """Vues (D → M) où le Zig Zag a le même trait que le range : le premier point puis le rebond, au même
+    prix (18/12/2026, pour mesurer si un trait vu sur plusieurs vues est plus fiable)."""
+    out = []
+    for ut in VUES:
+        pv = pivots.get(ut) or []
+        if any(pv[i].type == a.type and _meme_prix(pv[i].prix, a.prix) and pv[i + 1].type == b.type
+               and _meme_prix(pv[i + 1].prix, b.prix) for i in range(len(pv) - 1)):
+            out.append(ut)
+    return tuple(out)
+
+
 def choisir_vue(series: dict, pivots: dict, a: Pivot, b: Pivot, depart: str = "D") -> tuple[str, Pivot, Pivot]:
     """Vue la plus haute (D → 2D → 3D → 5D → W → M), à partir de la vue `depart` où le range a été
     trouvé, où le premier range reste visible sur le Zig Zag : le premier point, le sommet (ou creux) du
@@ -308,5 +320,6 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
                                 recalcul_vue(ut, df) if recalcul_vue else None,
                                 ordre_depuis(df, *petites_unites(series, ut)))
             if rng is not None:
+                rng.vues = vues_du_trait(pivots, a, b)
                 out.append((ut, rng, ampleur))
     return out

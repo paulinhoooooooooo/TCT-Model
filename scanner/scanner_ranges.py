@@ -763,6 +763,7 @@ def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp) -> list[dict]:
             ln["forte_baisse"] = np.nan
             ln["bos_haussier_le"] = ln["bos_baissier_le"] = ""
             ln["mouvement_10"] = ampleur              # baisse (ou hausse) avant le range : 0,13 = 13 %
+            ln["vues_du_trait"] = ",".join(rng.vues)  # vues où le trait du Zig Zag existe (18/12/2026)
             lignes.append(ln)
     return lignes
 

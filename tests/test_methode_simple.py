@@ -219,3 +219,13 @@ def test_ordre_dans_une_bougie_par_l_unite_plus_petite():
     assert ordre("haut", 0, 4.44) is True
     assert ordre("haut", 0, 4.30) is False                          # jamais descendu à 4,30 après le sommet
     assert ms.ordre_depuis(vue)("haut", 0, 4.44) is None            # pas de cours plus fins : on ne sait pas
+
+
+def test_vues_du_trait():
+    from zigzag import Pivot
+    P = lambda b, prix, t: Pivot(b, prix, t, b + 2)
+    a, b = P(0, 100.0, "haut"), P(3, 80.0, "bas")
+    pivots = {"D": [P(0, 100.0, "haut"), P(3, 80.0, "bas"), P(5, 90.0, "haut")],
+              "2D": [P(0, 100.0, "haut"), P(1, 80.0, "bas")],
+              "3D": [P(0, 100.0, "haut"), P(1, 85.0, "bas")]}
+    assert ms.vues_du_trait(pivots, a, b) == ("D", "2D")

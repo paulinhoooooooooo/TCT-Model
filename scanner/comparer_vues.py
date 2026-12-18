@@ -256,9 +256,11 @@ def analyser_note(args: tuple) -> tuple[list[dict], dict]:
             if rng is None:
                 continue
             comptes["ranges"] += 1
+            vues = ms.vues_du_trait(pivots, a, b)
             for g in situations(df, rng, crypto):
                 out.append({"actif": sym, "crypto": crypto, "vue": ut, "type_range": ms.TYPES[a.type],
-                            "mouvement": ampleur, "debut_range": df["start"].iloc[a_ut.barre], **g})
+                            "mouvement": ampleur, "debut_range": df["start"].iloc[a_ut.barre],
+                            "vues": ",".join(vues), "nb_vues": len(vues), **g})
     return out, comptes
 
 
@@ -285,6 +287,13 @@ def resume_note(sit: pd.DataFrame, comptes: dict) -> str:
     lignes += table("temps", "Par temps écoulé depuis la 2e touche (part de l'écart 1re → 2e)")
     lignes += table("classe", "Par classe et côté")
     lignes += table("vue", "Par vue")
+    # 18/12/2026 : le trait du Zig Zag (premier point → rebond) vu sur plusieurs vues est-il plus fiable ?
+    s["nb_vues"] = s["nb_vues"].clip(upper=5).astype(int).astype(str).replace({"5": "5 ou plus"})
+    lignes += table("nb_vues", "Par nombre de vues où le trait du Zig Zag existe")
+    s["vue_et_nb"] = s["vue"] + " · " + s["nb_vues"]
+    lignes += table("vue_et_nb", "Par vue affichée et nombre de vues du trait")
+    s["note_et_nb"] = s["note_actuelle"].fillna(-1).astype(int).astype(str).replace({"-1": "?"}) + "/5 · " + s["nb_vues"]
+    lignes += table("note_et_nb", "Par note et nombre de vues du trait")
     return "\n".join(lignes)
 
 

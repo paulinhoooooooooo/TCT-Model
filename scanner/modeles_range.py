@@ -199,6 +199,7 @@ class RangeTCT:
     barre_haut: int = -1                    # bougie du haut actuel (après extension)
     barre_bas: int = -1                     # bougie du bas actuel
     type_range: str = "apres"               # « apres » (après le gros mouvement) ou « jambe »
+    vues: tuple = ()                        # vues où le trait du Zig Zag (premier point → rebond) existe
 
     @property
     def vivant(self) -> bool:
