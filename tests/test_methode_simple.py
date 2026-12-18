@@ -189,12 +189,16 @@ def test_notification_de_la_methode_avec_la_vue():
     etat = sr.etat_suivant({}, [], MAINTENANT, [], [], [], [cle], sr.notes_des_modeles(retenus))
     assert etat["liste_methode"] == [cle] and etat["notes_methode"] == {cle: 2.0}
     assert sr.etat_suivant(etat, [], MAINTENANT)["notes_methode"] == {cle: 2.0}
-    # 3e touche faite, prix encore dans le quart du bas : toujours un modèle, « 3e touche faite le … »
+    # 3e touche faite à l'heure, stop pas trop loin : toujours un modèle, « 3e touche faite le … »
     faite = dict(base, bas_touches=3, bas_retour_milieu=False, bas_touche3_en_cours=True, haut_touches=1,
                  bas_touche3_date="14/12/26", bas_note=5.0)
     assert sr.cote_modele(faite) == "bas"
     assert sr.cote_modele(dict(faite, bas_touche3_en_cours=False)) is None
     assert "· 3e touche faite le 14/12/26 · note 5/5" in sr.message_methode([faite])[1]
+    # BOS (18/12/2026) : niveau à surveiller, puis date de la cassure par une mèche
+    assert "· 3e touche faite le 14/12/26 · BOS 182,10 · note 5/5" in sr.message_methode([dict(faite, bas_bos=182.1)])[1]
+    casse = dict(faite, bas_bos=182.1, bas_bos_casse_le="14/12/2026")
+    assert "· 3e touche faite le 14/12/26 · BOS cassé le 14/12 · note 5/5" in sr.message_methode([casse])[1]
     # plusieurs messages quand tout ne tient pas dans un seul (limite de ntfy)
     beaucoup = [dict(trois, actif=f"A{k:02d}", debut_impulsion=f"2025-04-{k + 1:02d}") for k in range(30)]
     msgs = sr.messages_methode(beaucoup, lien="https://exemple", max_octets=1000)

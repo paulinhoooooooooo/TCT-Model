@@ -127,6 +127,17 @@ class Liquidite:
 
 
 @dataclass
+class Bos:
+    """BOS d'une 3e touche (18/12/2026) : dernier creux (accumulation) ou dernier sommet (distribution) du Zig
+    Zag entre la 2e touche et la prise de liquidité."""
+    ut: str
+    prix: float
+    debut: pd.Timestamp   # bougie du creux (ou du sommet)
+    prise: pd.Timestamp   # bougie (dans l'unité `ut`) où la cible de la 3e touche est atteinte
+    casse: Optional[pd.Timestamp] = None   # 1re bougie dont la mèche casse le BOS après la prise
+
+
+@dataclass
 class Seuil:
     """Ce qui compte comme une nouvelle touche d'un côté du range."""
     zone: Optional[Zone] = None
@@ -731,6 +742,54 @@ def niveau_liquidite(barres: SourceBarres, cascade: list[str], cote: str, debut:
             continue                               # jambe droite : unité de temps inférieure
         if (cote == "haut" and trouve.prix >= limite) or (cote == "bas" and trouve.prix <= limite):
             return Liquidite(ut, prix=trouve.prix, debut=df.at[trouve.barre + d, "start"])
+    return None
+
+
+def niveau_bos(barres: SourceBarres, cascade: list[str], cote: str, debut2: pd.Timestamp, fin2: pd.Timestamp,
+               debut3: pd.Timestamp, fin3: pd.Timestamp, cible: float, contexte: int = 30) -> Optional[Bos]:
+    """BOS d'une 3e touche (18/12/2026). Sur la jambe du Zig Zag entre la 2e touche (bougie [debut2, fin2) de la vue)
+    et la prise de liquidité (1re bougie de [debut3, fin3) qui atteint `cible`, la cible de la 3e touche) : le
+    dernier creux (accumulation) ou le dernier sommet (distribution) avant la prise, situé après le point le plus
+    haut (ou le plus bas) de cette jambe. Comme pour la liquidité : rien dans une unité de temps, on descend.
+
+    Le BOS est cassé dès qu'une mèche le dépasse après la prise (pour la bougie de la prise elle-même : sa
+    clôture, on ne sait pas si sa mèche vient avant ou après) ; `casse` regarde jusqu'à `fin3`."""
+    oppose = "haut" if cote == "bas" else "bas"
+    for ut in cascade:
+        df = barres(ut, debut2 - pd.Timedelta(days=10), fin3)
+        if df is None or df.empty:
+            continue
+        df = df.reset_index(drop=True)
+        k2 = _position_extreme(df, debut2, fin2, cote)
+        hi, lo, cl, op = (df[x].to_numpy(float) for x in ("high", "low", "close", "open"))
+        st = df["start"]
+        dans = ((st >= debut3) & (st < fin3)).to_numpy()
+        atteint = dans & ((lo <= cible) if cote == "bas" else (hi >= cible))
+        if k2 is None or not dans.any():
+            continue
+        kp = int(np.flatnonzero(atteint)[0]) if atteint.any() else _position_extreme(df, debut3, fin3, cote)
+        if kp is None or kp <= k2:
+            continue
+        d = max(0, k2 - contexte)
+        piv = zigzag(hi[d:kp + 1], lo[d:kp + 1], cl[d:kp + 1], op[d:kp + 1])
+        entre = [p for p in piv if k2 < p.barre + d < kp and p.confirme + d <= kp]
+        sommets = [p for p in entre if p.type == oppose]
+        if not sommets:
+            continue                               # jambe sans sommet (ou creux) : unité de temps inférieure
+        top = (max if cote == "bas" else min)(sommets, key=lambda p: p.prix)
+        apres = [p for p in entre if p.type == cote and p.barre > top.barre]
+        if not apres:
+            continue                               # descente droite jusqu'à la prise : unité de temps inférieure
+        b = apres[-1]
+        casse = None
+        if (cote == "bas" and cl[kp] >= b.prix) or (cote == "haut" and cl[kp] <= b.prix):
+            casse = st.iat[kp]
+        else:
+            for j in range(kp + 1, len(df)):
+                if (cote == "bas" and hi[j] >= b.prix) or (cote == "haut" and lo[j] <= b.prix):
+                    casse = st.iat[j]
+                    break
+        return Bos(ut, prix=b.prix, debut=st.iat[b.barre + d], prise=st.iat[kp], casse=casse)
     return None
 
 

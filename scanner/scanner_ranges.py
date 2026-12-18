@@ -528,13 +528,15 @@ def barre_de_la_touche(high, low, barres_touches: list, alerte: Optional[int], c
     return debut + int(np.argmax(seg) if cote == "haut" else np.argmin(seg))
 
 
-def barre_extreme_apres(high, low, debut: Optional[int], milieu: float, cote: str) -> Optional[int]:
+def barre_extreme_apres(high, low, debut: Optional[int], milieu: float, cote: str,
+                        jusqu_a: Optional[int] = None) -> Optional[int]:
     """Bougie du point extrême d'une touche qui commence à `debut` : plus haut (côté haut) ou plus bas
-    (côté bas) jusqu'au retour du prix au milieu du range (ou jusqu'à la fin)."""
+    (côté bas) jusqu'au retour du prix au milieu du range (ou jusqu'à la fin, ou jusqu'à la bougie
+    `jusqu_a` : celle où le BOS est cassé, qui fixe le 3e point)."""
     if debut is None:
         return None
-    fin = len(high) - 1
-    for j in range(debut, len(high)):
+    fin = len(high) - 1 if jusqu_a is None else max(debut, min(jusqu_a, len(high) - 1))
+    for j in range(debut, fin + 1):
         if (cote == "haut" and low[j] <= milieu) or (cote == "bas" and high[j] >= milieu):
             fin = j
             break
@@ -612,19 +614,37 @@ def cours_actuel(df: pd.DataFrame, jour: Optional[pd.DataFrame]) -> float:
     return float(recentes["close"].iloc[-1]) if len(recentes) else float(df["close"].iloc[-1])
 
 
-def repasse_le_quart(df: pd.DataFrame, barre: int, cote: str, haut: float, bas: float,
-                     jour: Optional[pd.DataFrame] = None) -> bool:
-    """Après la 3e touche (bougie `barre`), le prix est-il reparti au-delà du 0,25 de son côté (la moitié
-    de la moitié du range : bas + 25 % de la hauteur, ou haut − 25 %) ? Mèches ; pour la bougie de la touche
-    elle-même, la clôture (on ne sait pas si sa mèche est venue avant ou après la touche)."""
-    quart = bas + mr.QUART_SEUIL * (haut - bas) if cote == "bas" else haut - mr.QUART_SEUIL * (haut - bas)
-    apres = pd.concat([df.iloc[barre + 1:][["high", "low"]], plus_recentes(df, jour)[["high", "low"]]])
-    if cote == "bas":
-        return bool(df["close"].iloc[barre] >= quart or (apres["high"] >= quart).any())
-    return bool(df["close"].iloc[barre] <= quart or (apres["low"] <= quart).any())
+SL_MAX = 0.15   # au-delà de 15 % entre le cours et le point du stop, le SL est trop loin
 
 
-SL_MAX = 0.15   # 3e point plus bas que le 2e : au-delà de 15 % entre le cours et ce point, le SL est trop loin
+def point_du_stop(cote: str, point2: float, point3: float) -> float:
+    """Point sous lequel se place le stop (18/12/2026) : le 2e point, ou le 3e quand il est plus bas (plus haut
+    pour une distribution)."""
+    return min(point2, point3) if cote == "bas" else max(point2, point3)
+
+
+def trop_loin_du_stop(cote: str, cours: float, stop: float, sl_max: float = SL_MAX) -> bool:
+    """Le cours est-il à plus de 15 % au-dessus du point du stop (en dessous pour une distribution) ?"""
+    if any(isinstance(x, float) and math.isnan(x) for x in (cours, stop)) or stop <= 0 or cours <= 0:
+        return False
+    return cours / stop - 1 > sl_max if cote == "bas" else stop / cours - 1 > sl_max
+
+
+def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, cible: float, b2: int,
+                        c: int) -> Optional[mr.Bos]:
+    """BOS entre la 2e touche (bougie b2 de la vue) et la prise de liquidité (dans la bougie c, celle de la 3e
+    touche), cherché de l'unité de la vue vers le 5 min ; cassé dès qu'une mèche le dépasse : dans l'unité du
+    BOS jusqu'à la fin de la bougie c, puis sur les bougies D suivantes (18/12/2026)."""
+    bos = mr.niveau_bos(actif.barres, mr.CASCADES.get(ut, mr.CASCADES["D"]), cote, df.at[b2, "start"],
+                        df.at[b2, "end"], df.at[c, "start"], df.at[c, "end"], cible)
+    if bos is None or bos.casse is not None:
+        return bos
+    jour = actif.serie("D")
+    suite = jour[jour["start"] >= df.at[c, "end"]]
+    m = (suite["high"] >= bos.prix) if cote == "bas" else (suite["low"] <= bos.prix)
+    if m.any():
+        bos.casse = suite.loc[m, "start"].iloc[0]
+    return bos
 
 
 def sl_trop_loin(cote: str, cours: float, point2: float, point3: float, sl_max: float = SL_MAX) -> bool:
@@ -639,7 +659,7 @@ def sl_trop_loin(cote: str, cours: float, point2: float, point3: float, sl_max: 
 
 
 def note_touche_faite(ecart: float, delai: float, gain: float = np.nan) -> float:
-    """3e touche faite à l'heure, prix encore dans le quart du range : 5/5 (la cible est atteinte), un point
+    """3e touche faite à l'heure : 5/5 (la cible est atteinte), un point
     de moins si la touche est arrivée après le 1/3 du temps (`delai` bougies après la 2e touche), + 0,5 si
     le range fait au moins 30 % (17/12/2026)."""
     return note_sur_5(1.0, ecart, delai - 1, gain)
@@ -705,19 +725,44 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         gain = gain_du_range(cote, rng.haut, rng.bas)
         ligne[f"{cote}_gain"] = gain
         ligne[f"{cote}_note"] = note_sur_5(chance, e, a, gain) if attend else np.nan
-        # 3e touche faite à l'heure, et le prix n'est pas reparti au-delà du 0,25 : le modèle reste affiché.
-        # La touche est datée au point du Zig Zag qui termine sa jambe (le plus bas, ou le plus haut, jusqu'au
-        # retour au 0,5), pas à la 1re bougie qui atteint la zone (règle 16 ; AXON 3D, 18/12/2026).
+        # 3e touche faite à l'heure : le modèle reste affiché (18/12/2026). La touche est datée au point le plus
+        # bas (ou le plus haut) qui suit, jusqu'au retour au 0,5 ou jusqu'à la cassure du BOS, qui fixe ce point
+        # (règle 16 ; AXON 3D). BOS = dernier creux (sommet) entre la 2e touche et la prise de liquidité ; cassé
+        # par une mèche. Avant la cassure : caché si le 3e point est plus bas que le 2e et le cours à plus de 15 %
+        # au-dessus. Après la cassure (ou sans BOS trouvé) : caché si le cours est à plus de 15 % du point du
+        # stop (le 2e point, ou le 3e s'il est plus bas). Le 0,25 ne sert plus qu'à la liquidité.
         c = s.complet
-        b3 = barre_extreme_apres(df["high"].values, df["low"].values, c, (rng.haut + rng.bas) / 2, cote)
-        touchee = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
-                   and b3 - b2 <= b2 - b1 and not repasse_le_quart(df, c, cote, rng.haut, rng.bas, jour))
+        hv, lv = df["high"].values, df["low"].values
+        milieu = (rng.haut + rng.bas) / 2
+        b3 = barre_extreme_apres(hv, lv, c, milieu, cote)
+        a_l_heure = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
+                     and b3 - b2 <= b2 - b1)
+        bos = None
+        if a_l_heure:
+            cible3 = seuil.prix(cote, rng.bas if cote == "bas" else rng.haut, milieu)
+            bos = bos_de_la_3e_touche(actif, ut, df, cote, cible3, b2, c)
+            if bos is not None and bos.casse is not None:
+                jb = int(np.searchsorted(df["start"].values, np.datetime64(bos.casse.tz_convert("UTC").tz_localize(None)),
+                                         side="right")) - 1
+                b3 = barre_extreme_apres(hv, lv, c, milieu, cote, jusqu_a=jb)
+                a_l_heure = b3 - b2 <= b2 - b1
         prix_point = df["low"] if cote == "bas" else df["high"]
         p2 = float(prix_point.iloc[b2]) if b2 is not None else np.nan
         p3 = float(prix_point.iloc[b3]) if b3 is not None and c is not None else np.nan
         ligne[f"{cote}_touche2_prix"], ligne[f"{cote}_touche3_prix"] = p2, p3
-        ligne[f"{cote}_sl_trop_loin"] = trop_loin = touchee and sl_trop_loin(cote, dernier, p2, p3)
-        touchee = touchee and not trop_loin
+        casse = bos is not None and bos.casse is not None
+        stop = point_du_stop(cote, p2, p3)
+        ligne[f"{cote}_stop"] = stop
+        ligne[f"{cote}_bos"] = bos.prix if bos else np.nan
+        ligne[f"{cote}_bos_ut"] = bos.ut if bos else ""
+        ligne[f"{cote}_bos_date"] = _date(bos.debut) if bos else ""
+        ligne[f"{cote}_bos_casse_le"] = _date(bos.casse) if casse else ""
+        if casse or bos is None:
+            trop_loin = a_l_heure and trop_loin_du_stop(cote, dernier, stop)
+        else:
+            trop_loin = a_l_heure and sl_trop_loin(cote, dernier, p2, p3)
+        ligne[f"{cote}_sl_trop_loin"] = trop_loin
+        touchee = a_l_heure and not trop_loin
         ligne[f"{cote}_touche3_en_cours"] = touchee
         ligne[f"{cote}_touche3_date"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         if touchee:
@@ -1096,7 +1141,7 @@ def cote_modele(ln: dict) -> Optional[str]:
                 and ln.get(f"{cote}_alerte_ts") is not None
                 and not ln.get(f"{cote}_trop_tard", False)):
             return cote
-        # 3e touche faite à l'heure, sans rebond au-delà du 0,25 : encore affiché, note 5/5 (17/12/2026)
+        # 3e touche faite à l'heure, stop pas trop loin : encore affiché, note 5/5 (17/12/2026)
         if (ln.get(f"{cote}_touche3_en_cours") and ln[f"{autre}_touches"] == 1
                 and ln.get(f"{cote}_alerte_ts") is not None):
             return cote
@@ -1193,7 +1238,13 @@ def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "", hier: float =
     sens = " · distribution" if cote == "haut" else ""
     if ln.get("ut") not in (None, "D"):
         sens += f" · vue {ln['ut']}"                 # méthode du 17/12/2026 : la vue du range
-    faite = f" · 3e touche faite le {ln.get(f'{cote}_touche3_date')}" if cote and ln.get(f"{cote}_touche3_en_cours") else ""
+    faite = ""
+    if cote and ln.get(f"{cote}_touche3_en_cours"):
+        faite = f" · 3e touche faite le {ln.get(f'{cote}_touche3_date')}"
+        if ln.get(f"{cote}_bos_casse_le"):
+            faite += f" · BOS cassé le {ln[f'{cote}_bos_casse_le'][:5]}"
+        elif not (isinstance(ln.get(f"{cote}_bos"), float) and math.isnan(ln[f"{cote}_bos"])) and ln.get(f"{cote}_bos") is not None:
+            faite += f" · BOS {_p(ln[f'{cote}_bos'])}"
     n = _note(ln, cote)
     avant = ""
     if not (isinstance(hier, float) and math.isnan(hier)) and not math.isnan(n) and n != hier:

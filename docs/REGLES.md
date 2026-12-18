@@ -390,3 +390,22 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     de retard. Le retour au-delà du 0,25 après la 3e touche se vérifie aussi sur les bougies D récentes.
     Exemple BE W : 3e touche le 11/12/26 sur la liquidité à 173,10 (1h), 0,25 à 178,25. La semaine
     terminée clôturait à 175,94 (note 5,5/5), mais le 16/12 le cours était à 192,02 : modèle terminé.
+
+### Règle du 18/12/2026 : BOS après la prise de liquidité
+
+26. **BOS de la 3e touche** (`modeles_range.niveau_bos`). Entre la 2e touche et la prise de liquidité (1re
+    bougie qui atteint la cible de la 3e touche), le BOS est le **dernier creux** du Zig Zag avant la prise
+    (dernier sommet pour une distribution), après le point le plus haut de cette jambe. Comme pour la
+    liquidité : rien dans la vue, on descend (W, D, 4h, 1h, 30 min, 15 min, 5 min). Il n'est pas limité au 0,25.
+    - **Cassé dès qu'une mèche le dépasse** après la prise (pour la bougie de la prise : sa clôture). La
+      cassure fixe le 3e point (le plus bas entre la touche et la cassure).
+    - **Avant la cassure** : le modèle reste affiché (« BOS 182,10 »), sauf règle 24.
+    - **Après la cassure** (« BOS cassé le 14/12 »), ou si aucun BOS n'est trouvé : caché si le cours est à
+      plus de 15 % au-dessus du **point du stop** = le 2e point, ou le 3e s'il est plus bas (en dessous du
+      plus haut des deux pour une distribution).
+    - **Le 0,25 ne sert plus qu'à la liquidité** : la règle 18 (modèle retiré quand le prix repasse le
+      0,25) est supprimée.
+    Exemple BE W : 2e touche 136,88 (25/11), prise de la liquidité 173,10 le 11/12 (plus bas 170,91). En W et
+    en D, pas de creux entre les deux ; en 4h, dernier creux 182,10 (08/12) = BOS. Mèche au-dessus le 14/12
+    (186,50) : BOS cassé. Stop sous le 2e point (136,88) : au-delà de 157,41 il est trop loin ; cours 192,02 :
+    caché.

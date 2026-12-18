@@ -288,28 +288,64 @@ def test_note_sur_5_de_la_3e_touche():
     assert np.isnan(sr.note_sur_5(np.nan, 14, 8))
 
 
-def test_3e_touche_faite_tant_que_le_prix_reste_dans_le_quart():
-    # range 100 – 140 : le 0,25 du bas est à 110 ; 3e touche sur la bougie 2
+def test_cours_actuel_et_note_de_la_3e_touche_faite():
     df = pd.DataFrame({"open": [120, 112, 104, 103, 105], "high": [121, 113, 105, 106, 109.5],
                        "low": [118, 104, 99, 101, 102], "close": [119, 105, 101, 104, 108]})
-    assert not sr.repasse_le_quart(df, 2, "bas", 140, 100)
-    assert sr.repasse_le_quart(df.assign(high=[121, 113, 105, 106, 110.5]), 2, "bas", 140, 100)
-    assert sr.repasse_le_quart(df.assign(close=[119, 105, 111, 104, 108]), 2, "bas", 140, 100)
-    # la vue n'a pas encore terminé sa bougie suivante, mais une bougie D récente est passée au-dessus du 0,25
+    # la vue n'a pas encore terminé sa bougie suivante : le cours est la dernière clôture D plus récente
     df["start"] = pd.date_range("2026-11-02", periods=5, freq="7D", tz="UTC")
     df["end"] = df["start"] + pd.Timedelta(days=5)
     jour = pd.DataFrame({"start": [df["end"].iloc[-1] + pd.Timedelta(days=2)], "end": [df["end"].iloc[-1] + pd.Timedelta(days=3)],
                          "open": [108.0], "high": [111.0], "low": [107.0], "close": [110.5]})
-    assert not sr.repasse_le_quart(df, 2, "bas", 140, 100) and sr.repasse_le_quart(df, 2, "bas", 140, 100, jour)
     assert sr.cours_actuel(df, jour) == 110.5 and sr.cours_actuel(df, None) == 108
     assert sr.cours_actuel(df, jour.assign(start=df["start"].iloc[-1])) == 108   # bougie D déjà dans la vue
-    # côté haut : le 0,25 du haut est à 130
-    dh = pd.DataFrame({"open": [130, 138], "high": [141, 139], "low": [129, 131], "close": [139, 135]})
-    assert not sr.repasse_le_quart(dh, 0, "haut", 140, 100)
-    assert sr.repasse_le_quart(dh.assign(low=[129, 129.5]), 0, "haut", 140, 100)
     # note : 5/5 si la touche est arrivée dans le 1/3 du temps, 4/5 après, + 0,5 si le range fait 30 %
     assert sr.note_touche_faite(14, 6) == 5 and sr.note_touche_faite(14, 9) == 4
     assert sr.note_touche_faite(14, 6, gain=0.4) == 5.5
+
+
+def _barres_1h(closes):
+    t = pd.date_range("2026-12-01 14:00", periods=len(closes), freq="1h", tz="UTC")
+    o = [closes[0]] + closes[:-1]
+    return pd.DataFrame({"start": t, "end": t + pd.Timedelta(hours=1), "open": o,
+                         "high": [max(a, b) + 0.2 for a, b in zip(o, closes)],
+                         "low": [min(a, b) - 0.2 for a, b in zip(o, closes)], "close": closes})
+
+
+def test_bos_dernier_creux_entre_la_2e_touche_et_la_prise_de_liquidite():
+    # 2e touche à 100,3, montée à 110,2, creux à 105,3, sommet à 108,7, prise de liquidité (cible 101,5), remontée
+    h1 = _barres_1h([106, 105, 103, 101, 100.5, 102, 104, 106, 108, 110, 109, 107, 105.5, 107, 108.5, 107, 105, 103,
+                     101, 102, 104, 106.5, 108])
+    t = h1["start"]
+
+    def barres(ut, debut, fin):
+        if ut != "1h":
+            return pd.DataFrame(columns=h1.columns)             # rien en D : on descend
+        return h1[(h1["start"] >= debut) & (h1["start"] < fin)]
+
+    bos = mr.niveau_bos(barres, ["D", "1h"], "bas", t[2], t[6], t[16], t.iloc[-1] + pd.Timedelta(hours=1), 101.5)
+    assert bos is not None and bos.ut == "1h"
+    assert bos.prix == pytest.approx(105.3) and bos.debut == t[13]
+    assert bos.prise == t[18]                                   # 1re bougie sous 101,5
+    assert bos.casse == t[21]                                   # 1re mèche au-dessus de 105,3
+    # pas encore cassé : la fenêtre s'arrête avant la remontée
+    assert mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t[21], 101.5).casse is None
+    # descente droite du sommet à la prise : pas de BOS dans cette unité
+    droite = _barres_1h([106, 105, 103, 101, 100.5, 102, 104, 106, 108, 110, 109, 108, 107, 106, 105, 104, 103, 102,
+                         101, 102, 104])
+    td = droite["start"]
+    assert mr.niveau_bos(lambda ut, a, b: droite[(droite["start"] >= a) & (droite["start"] < b)], ["1h"], "bas",
+                         td[2], td[6], td[16], td.iloc[-1] + pd.Timedelta(hours=1), 101.5) is None
+
+
+def test_stop_sous_le_2e_point_ou_le_3e_s_il_est_plus_bas():
+    # BE (range W) : 2e point 136,88, 3e point 170,91 : stop sous le 2e point, 15 % au-dessus = 157,41
+    assert sr.point_du_stop("bas", 136.88, 170.91) == 136.88
+    assert sr.point_du_stop("bas", 136.88, 130.0) == 130.0
+    assert sr.trop_loin_du_stop("bas", 182.10, 136.88) and not sr.trop_loin_du_stop("bas", 157.0, 136.88)
+    # distribution : stop au-dessus du plus haut des deux points
+    assert sr.point_du_stop("haut", 100.0, 110.0) == 110.0
+    assert sr.trop_loin_du_stop("haut", 95.0, 110.0) and not sr.trop_loin_du_stop("haut", 97.0, 110.0)
+    assert not sr.trop_loin_du_stop("bas", np.nan, 100.0)
 
 
 def test_sl_trop_loin_quand_le_3e_point_est_plus_bas_que_le_2e():
