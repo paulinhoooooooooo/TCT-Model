@@ -119,6 +119,31 @@ def test_bougies_de_2_jours_et_du_mois():
     assert mois["end"].iloc[1] == pd.Timestamp("2027-01-01", tz="UTC")
 
 
+def test_bougies_de_n_jours_ancrees_sur_l_annee_comme_tradingview():
+    # actions : comptées depuis la 1re séance de l'année, coupées au 31/12
+    jours = pd.to_datetime(["2025-12-26", "2025-12-29", "2025-12-30", "2025-12-31", "2026-01-02", "2026-01-05",
+                            "2026-01-06", "2026-01-07"]).tz_localize("America/New_York")
+    jour = pd.DataFrame({"start": (jours + pd.Timedelta(hours=9, minutes=30)).tz_convert("UTC"),
+                         "end": (jours + pd.Timedelta(hours=16)).tz_convert("UTC"),
+                         "open": range(8), "high": range(8), "low": range(8), "close": range(8)})
+    trois = ms.bougies_n_jours(jour, 3, crypto=False)
+    debuts = [t.tz_convert("America/New_York").strftime("%d/%m") for t in trois["start"]]
+    # 2025 : 4 séances ici, mais le rang dans l'année compte depuis la 1re séance de la série de 2025
+    assert debuts[-3:] == ["31/12", "02/01", "07/01"]               # coupée au 31/12, puis 02/01 + 05/01 + 06/01
+    assert trois["end"].iloc[-1] > jour["end"].iloc[-1]             # 07/01 seule : pas terminée
+    # la dernière bougie de l'année (31/12 seule) est terminée le 31/12 au soir
+    fin_annee = ms.bougies_n_jours(jour.iloc[:4], 3, crypto=False)
+    assert fin_annee["end"].iloc[-1] == pd.Timestamp("2025-12-31 16:00", tz="America/New_York")
+    # cryptos : jours calendaires depuis le 1er janvier
+    j = pd.date_range("2025-12-29", "2026-01-04", freq="D", tz="UTC")
+    cj = pd.DataFrame({"start": j, "end": j + pd.Timedelta(days=1), "open": range(7), "high": range(7),
+                       "low": range(7), "close": range(7)})
+    c3 = ms.bougies_n_jours(cj, 3, crypto=True)
+    assert [t.strftime("%d/%m") for t in c3["start"]] == ["29/12", "30/12", "01/01", "04/01"]   # 30/12 : 364e jour
+    assert c3["end"].iloc[1] == pd.Timestamp("2026-01-01", tz="UTC")
+    assert c3["end"].iloc[-1] == pd.Timestamp("2026-01-07", tz="UTC")
+
+
 def test_range_mort_quand_le_corps_sort_de_la_deviation():
     # range 100 - 110, déviation basse à 97 : une ouverture à 96 tue le range même si la clôture revient
     df = barres([125, 124] + BAISSE + REBOND + RETOUR + [103])

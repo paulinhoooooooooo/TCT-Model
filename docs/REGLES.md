@@ -368,3 +368,14 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     4/5 ne sont envoyés que le jour où leur note change ; tous restent dans le rapport. Sur l'historique, les
     modèles à 4/5 ou plus vont au bout 35 % du temps, contre 22 % à 3/5. Le 18/12/2026 : 83 modèles au lieu
     de 115.
+
+### Correction du 18/12/2026 : bougies 2D, 3D, 5D comme TradingView ; date de la 3e touche
+
+22. **Les bougies de 2, 3 et 5 jours partent de la 1re séance de chaque année** (1er janvier pour les
+    cryptos) et sont coupées au 31 décembre, comme TradingView (article « How bars are built »). Avant,
+    elles étaient comptées depuis le début de l'historique téléchargé : décalées d'un ou deux jours, avec
+    un Zig Zag parfois différent. Exemple AXON 3D : le haut est dans la bougie du 01/08/25 (avant : 04/08/25).
+    La date affichée est celle du début de la bougie, comme sur le graphique.
+23. **« 3e touche faite le … » donne le point du Zig Zag** (le plus bas de la jambe jusqu'au retour au 0,5),
+    comme la règle 16, et c'est lui qui compte pour l'heure et la note. AXON 3D : 19/11/26 (avant : 25/09/26,
+    la 1re bougie entrée dans la zone).

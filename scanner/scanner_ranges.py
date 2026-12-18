@@ -673,16 +673,18 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         gain = gain_du_range(cote, rng.haut, rng.bas)
         ligne[f"{cote}_gain"] = gain
         ligne[f"{cote}_note"] = note_sur_5(chance, e, a, gain) if attend else np.nan
-        # 3e touche faite à l'heure, et le prix n'est pas reparti au-delà du 0,25 : le modèle reste affiché
+        # 3e touche faite à l'heure, et le prix n'est pas reparti au-delà du 0,25 : le modèle reste affiché.
+        # La touche est datée au point du Zig Zag qui termine sa jambe (le plus bas, ou le plus haut, jusqu'au
+        # retour au 0,5), pas à la 1re bougie qui atteint la zone (règle 16 ; AXON 3D, 18/12/2026).
         c = s.complet
+        b3 = barre_extreme_apres(df["high"].values, df["low"].values, c, (rng.haut + rng.bas) / 2, cote)
         touchee = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
-                   and c - b2 <= b2 - b1 and not repasse_le_quart(df, c, cote, rng.haut, rng.bas))
+                   and b3 - b2 <= b2 - b1 and not repasse_le_quart(df, c, cote, rng.haut, rng.bas))
         ligne[f"{cote}_touche3_en_cours"] = touchee
-        ligne[f"{cote}_touche3_date"] = _quand(df, c, ut, actif.crypto) if c is not None else ""
+        ligne[f"{cote}_touche3_date"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         if touchee:
             ligne[f"{cote}_chance_3e"] = 1.0
-            ligne[f"{cote}_note"] = note_touche_faite(e, c - b2, gain)
-        b3 = barre_extreme_apres(df["high"].values, df["low"].values, s.complet, (rng.haut + rng.bas) / 2, cote)
+            ligne[f"{cote}_note"] = note_touche_faite(e, b3 - b2, gain)
         ligne[f"{cote}_complet_le"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         ligne[f"{cote}_retour_milieu"] = s.arme
         ligne[f"{cote}_alerte_le"] = _jour_iso(df.at[s.alerte, "end"]) if s.alerte is not None else ""

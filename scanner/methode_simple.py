@@ -53,25 +53,31 @@ COLONNES = ["start", "end", "open", "high", "low", "close"]
 # Bougies des vues 2D, 3D, 5D et M (à partir des bougies D)
 # =============================================================================
 
-def bougies_n_jours(jour: pd.DataFrame, n: int, crypto: bool) -> pd.DataFrame:
-    """Bougies de n jours : n séances de suite (actions, comptées depuis la 1re séance de l'historique),
-    n jours calendaires (cryptos, comptés depuis le 01/01/1970). La dernière bougie, si elle n'a pas
-    encore ses n jours, reçoit une fin dans le futur : elle n'est pas terminée."""
+def bougies_n_jours(jour: pd.DataFrame, n: int, crypto: bool, fuseau: str = "America/New_York") -> pd.DataFrame:
+    """Bougies de n jours, comme TradingView (18/12/2026) : comptées depuis la 1re séance de chaque année
+    (actions) ou depuis le 1er janvier (cryptos, jours calendaires), et coupées en fin d'année (la dernière
+    bougie de l'année peut avoir moins de n jours). Avant : comptées depuis la 1re séance de l'historique,
+    ce qui décalait les bougies d'un ou deux jours par rapport au graphique (AXON 3D : haut daté du 04/08/25
+    au lieu du 01/08/25). La dernière bougie, si elle n'a pas encore ses n jours et que l'année n'est pas
+    finie, reçoit une fin dans le futur : elle n'est pas terminée."""
     if jour.empty:
         return pd.DataFrame(columns=COLONNES)
-    if crypto:
-        jours = (jour["start"] - pd.Timestamp("1970-01-01", tz="UTC")).dt.days
-        cle = (jours // n).to_numpy()
-    else:
-        cle = np.arange(len(jour)) // n
+    t = jour["start"].dt.tz_convert("UTC" if crypto else fuseau)
+    annee = t.dt.year
+    rang = (t.dt.dayofyear - 1) if crypto else annee.groupby(annee).cumcount()
+    cle = (annee * 1000 + rang // n).to_numpy()
     g = jour.assign(_g=cle).groupby("_g", sort=True)
     out = g.agg(start=("start", "first"), end=("end", "max"), open=("open", "first"), high=("high", "max"),
                 low=("low", "min"), close=("close", "last"), taille=("close", "size")).reset_index(drop=True)
     if len(out) and out["taille"].iloc[-1] < n:
+        k = out.index[-1]
+        an = out.at[k, "start"].tz_convert("UTC" if crypto else fuseau).year
         if crypto:
-            out.loc[out.index[-1], "end"] = out["start"].iloc[-1] + pd.Timedelta(days=n)
+            fin = min(out.at[k, "start"] + pd.Timedelta(days=n), pd.Timestamp(f"{an + 1}-01-01", tz="UTC"))
         else:
-            out.loc[out.index[-1], "end"] = out["end"].iloc[-1] + pd.Timedelta(days=n - int(out["taille"].iloc[-1]))
+            fin = min(out.at[k, "end"] + pd.Timedelta(days=n - int(out.at[k, "taille"])),
+                      pd.Timestamp(f"{an}-12-31 16:00", tz=fuseau).tz_convert(out.at[k, "end"].tz))
+        out.at[k, "end"] = max(fin, out.at[k, "end"])
     return out[COLONNES]
 
 
