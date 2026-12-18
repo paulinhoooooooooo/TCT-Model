@@ -189,6 +189,20 @@ def vues_du_trait(pivots: dict, a: Pivot, b: Pivot) -> tuple:
     return tuple(out)
 
 
+def debute_par_un_bos(pivots: list[Pivot], a: Pivot, b: Pivot, cote: str) -> Optional[bool]:
+    """Le range débute-t-il par un BOS (essai du 18/12/2026, HRL W) ? Accumulation (`cote` « bas ») : le point
+    haut du range (le premier point pour une hausse, le rebond pour une baisse) dépasse le dernier sommet du
+    Zig Zag de la vue d'avant lui. Distribution (« haut ») : le point bas du range passe sous le dernier creux
+    d'avant lui. HRL W : 19,93 → 23,97, le sommet 23,97 ne dépasse pas le sommet d'avant (29,54) : pas de BOS ;
+    25,16 (23/02/26) dépasse 23,97 : BOS, le range 25,16 → 19,18 est retenu. None : pas de point d'avant."""
+    type_point = "haut" if cote == "bas" else "bas"
+    point = a if a.type == type_point else b
+    avant = [p for p in pivots if p.type == type_point and p.barre < point.barre]
+    if not avant:
+        return None
+    return point.prix > avant[-1].prix if type_point == "haut" else point.prix < avant[-1].prix
+
+
 def choisir_vue(series: dict, pivots: dict, a: Pivot, b: Pivot, depart: str = "D") -> tuple[str, Pivot, Pivot]:
     """Vue la plus haute (D → 2D → 3D → 5D → W → M), à partir de la vue `depart` où le range a été
     trouvé, où le premier range reste visible sur le Zig Zag : le premier point, le sommet (ou creux) du
@@ -327,5 +341,6 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
                                 ordre_depuis(df, *petites_unites(series, ut)))
             if rng is not None:
                 rng.vues = vues_du_trait(pivots, a, b)
+                rng.bos_debut = {k: debute_par_un_bos(pivots[ut], a_ut, b_ut, k) for k in mr.COTES}
                 out.append((ut, rng, ampleur))
     return out
