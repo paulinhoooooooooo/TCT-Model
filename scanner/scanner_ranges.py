@@ -609,18 +609,21 @@ def repasse_le_quart(df: pd.DataFrame, barre: int, cote: str, haut: float, bas: 
     return bool(df["close"].iloc[barre] <= quart or (apres["low"] <= quart).any())
 
 
-SL_MAX = 0.15   # 3e point plus bas que le 2e : au-delà de 15 % entre le cours et ce point, le SL est trop loin
+SL_MAX = 0.15   # 3e touche faite : au-delà de 15 % entre le cours et le point du stop, le SL est trop loin
 
 
 def sl_trop_loin(cote: str, cours: float, point2: float, point3: float, sl_max: float = SL_MAX) -> bool:
-    """3e touche faite, et son point du Zig Zag est plus bas que celui de la 2e (plus haut pour une
-    distribution) : le stop se place sous ce 3e point. Si le cours est déjà à plus de 15 % au-dessus (en
-    dessous pour une distribution), le stop serait à plus de 15 % : le modèle n'est plus affiché (18/12/2026)."""
-    if any(isinstance(x, float) and math.isnan(x) for x in (cours, point2, point3)) or point3 <= 0 or cours <= 0:
+    """3e touche faite : le stop se place sous le plus bas des points du Zig Zag de la 2e et de la 3e touche
+    (sous le 3e s'il est plus bas que le 2e, sinon sous le 2e) ; au-dessus pour une distribution (le plus
+    haut des deux). Si le cours est déjà à plus de 15 % de ce point, le stop serait trop loin : le modèle
+    n'est plus affiché (18/12/2026)."""
+    if any(isinstance(x, float) and math.isnan(x) for x in (cours, point2, point3)) or cours <= 0:
         return False
     if cote == "bas":
-        return point3 < point2 and cours / point3 - 1 > sl_max
-    return point3 > point2 and point3 / cours - 1 > sl_max
+        stop = min(point2, point3)
+        return stop > 0 and cours / stop - 1 > sl_max
+    stop = max(point2, point3)
+    return stop / cours - 1 > sl_max
 
 
 def note_touche_faite(ecart: float, delai: float, gain: float = np.nan) -> float:
