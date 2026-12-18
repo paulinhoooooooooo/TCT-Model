@@ -609,6 +609,20 @@ def repasse_le_quart(df: pd.DataFrame, barre: int, cote: str, haut: float, bas: 
     return bool(df["close"].iloc[barre] <= quart or (apres["low"] <= quart).any())
 
 
+SL_MAX = 0.15   # 3e point plus bas que le 2e : au-delà de 15 % entre le cours et ce point, le SL est trop loin
+
+
+def sl_trop_loin(cote: str, cours: float, point2: float, point3: float, sl_max: float = SL_MAX) -> bool:
+    """3e touche faite, et son point du Zig Zag est plus bas que celui de la 2e (plus haut pour une
+    distribution) : le stop se place sous ce 3e point. Si le cours est déjà à plus de 15 % au-dessus (en
+    dessous pour une distribution), le stop serait à plus de 15 % : le modèle n'est plus affiché (18/12/2026)."""
+    if any(isinstance(x, float) and math.isnan(x) for x in (cours, point2, point3)) or point3 <= 0 or cours <= 0:
+        return False
+    if cote == "bas":
+        return point3 < point2 and cours / point3 - 1 > sl_max
+    return point3 > point2 and point3 / cours - 1 > sl_max
+
+
 def note_touche_faite(ecart: float, delai: float, gain: float = np.nan) -> float:
     """3e touche faite à l'heure, prix encore dans le quart du range : 5/5 (la cible est atteinte), un point
     de moins si la touche est arrivée après le 1/3 du temps (`delai` bougies après la 2e touche), + 0,5 si
@@ -680,6 +694,12 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         b3 = barre_extreme_apres(df["high"].values, df["low"].values, c, (rng.haut + rng.bas) / 2, cote)
         touchee = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
                    and b3 - b2 <= b2 - b1 and not repasse_le_quart(df, c, cote, rng.haut, rng.bas))
+        prix_point = df["low"] if cote == "bas" else df["high"]
+        p2 = float(prix_point.iloc[b2]) if b2 is not None else np.nan
+        p3 = float(prix_point.iloc[b3]) if b3 is not None and c is not None else np.nan
+        ligne[f"{cote}_touche2_prix"], ligne[f"{cote}_touche3_prix"] = p2, p3
+        ligne[f"{cote}_sl_trop_loin"] = trop_loin = touchee and sl_trop_loin(cote, dernier, p2, p3)
+        touchee = touchee and not trop_loin
         ligne[f"{cote}_touche3_en_cours"] = touchee
         ligne[f"{cote}_touche3_date"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         if touchee:

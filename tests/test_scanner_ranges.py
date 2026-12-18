@@ -304,6 +304,16 @@ def test_3e_touche_faite_tant_que_le_prix_reste_dans_le_quart():
     assert sr.note_touche_faite(14, 6, gain=0.4) == 5.5
 
 
+def test_sl_trop_loin_quand_le_3e_point_est_plus_bas_que_le_2e():
+    # accumulation : 2e point à 100, 3e point à 90 (plus bas) ; au-delà de 103,5 (90 + 15 %) on n'affiche plus
+    assert not sr.sl_trop_loin("bas", 103.0, 100.0, 90.0)
+    assert sr.sl_trop_loin("bas", 104.0, 100.0, 90.0)
+    assert not sr.sl_trop_loin("bas", 130.0, 100.0, 105.0)     # 3e point plus haut que le 2e : pas concerné
+    # distribution (cryptos) : 3e point plus haut que le 2e, cours à plus de 15 % en dessous
+    assert sr.sl_trop_loin("haut", 95.0, 100.0, 110.0) and not sr.sl_trop_loin("haut", 97.0, 100.0, 110.0)
+    assert not sr.sl_trop_loin("bas", np.nan, 100.0, 90.0)
+
+
 def test_note_dans_la_notification_meilleures_notes_en_haut():
     def modele(actif, note):
         return dict(ligne(actif=actif, alerte=MAINTENANT, sens="bas"), forte_baisse=0.35, bas_note=note)
