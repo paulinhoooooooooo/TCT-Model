@@ -1205,7 +1205,8 @@ def modeles_methode(modeles: list[dict]) -> list[dict]:
     return [ln for ln in modeles if ln.get("type_range") in ms.TYPES.values()]
 
 
-NOTE_MIN_NOTIF = 3.0   # notification : note d'au moins 3/5, ou note qui a changé depuis hier (18/12/2026)
+NOTE_MIN_NOTIF = 4.0   # notification : note d'au moins 4/5 (3/5 le 18/12/2026), ou note qui a changé depuis hier
+SEUIL_TXT = f"{NOTE_MIN_NOTIF:g}/5"
 
 
 def notes_des_modeles(modeles: list[dict]) -> dict:
@@ -1219,7 +1220,7 @@ def notes_des_modeles(modeles: list[dict]) -> dict:
 
 
 def a_notifier(ln: dict, notes_hier: Optional[dict] = None) -> bool:
-    """Un modèle est envoyé si sa note est d'au moins 3/5, ou si elle a changé depuis la veille."""
+    """Un modèle est envoyé si sa note est d'au moins 4/5 (NOTE_MIN_NOTIF), ou si elle a changé depuis la veille."""
     n = _note(ln, cote_modele(ln))
     if math.isnan(n):
         return False
@@ -1230,7 +1231,7 @@ def a_notifier(ln: dict, notes_hier: Optional[dict] = None) -> bool:
 def message_methode(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                     max_octets: int = 3700, notes_hier: Optional[dict] = None) -> Optional[tuple[str, str]]:
     """Notification de la nuit (17/12/2026) : modèles de la méthode sans BOS. Depuis le 18/12/2026, seulement
-    ceux qui ont au moins 3/5, et ceux dont la note a changé depuis la veille (« (hier 2/5) »)."""
+    ceux qui ont au moins 4/5 (3/5 le 18/12), et ceux dont la note a changé depuis la veille (« (hier 2/5) »)."""
     if not modeles:
         return None
     envoyes = [ln for ln in modeles if a_notifier(ln, notes_hier)]
@@ -1240,16 +1241,16 @@ def message_methode(modeles: list[dict], veille: Optional[set] = None, lien: Opt
             "visible. Note /5 : chance d'aller chercher la 3e touche à temps (5/5 quand elle est faite et que le "
             "prix n'est pas reparti au-delà du 0,25), + 0,5 si le range fait au moins 30 %.")
     if caches:
-        pied += f"\n{caches} autre{'s' if caches > 1 else ''} sous 3/5 sans changement de note : dans le rapport."
+        pied += f"\n{caches} autre{'s' if caches > 1 else ''} sous {SEUIL_TXT} sans changement de note : dans le rapport."
     if not envoyes:
         corps = pied + (f"\nRapport complet : {lien}" if lien else "")
-        return "Baisse/hausse de 10 % : aucun modèle à 3/5 ou plus", corps
+        return f"Baisse/hausse de 10 % : aucun modèle à {SEUIL_TXT} ou plus", corps
     return _message_liste(envoyes, veille, lien, "Baisse/hausse de 10 %", pied, max_octets, notes_hier)
 
 
 def messages_methode(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                      max_octets: int = 3700, notes_hier: Optional[dict] = None) -> list[tuple[str, str]]:
-    """La notification de la méthode découpée en plusieurs messages (18/12/2026) : tous les modèles à 3/5 ou
+    """La notification de la méthode découpée en plusieurs messages (18/12/2026) : tous les modèles à 4/5 ou
     plus (et ceux dont la note a changé), meilleures notes d'abord, au plus `max_octets` par message (limite
     de ntfy : 4 096 octets). La légende et le lien du rapport sont à la fin du 1er message. Dans l'ordre de
     lecture : à envoyer avec ordre_d_envoi."""
@@ -1257,7 +1258,7 @@ def messages_methode(modeles: list[dict], veille: Optional[set] = None, lien: Op
     if un is None:
         return []
     titre, corps = un
-    if "\n\n" not in corps:                       # aucun modèle à 3/5 ou plus : la légende seule
+    if "\n\n" not in corps:                       # aucun modèle à 4/5 ou plus : la légende seule
         return [(titre, corps + (f"\nRapport complet : {lien}" if lien else ""))]
     lignes, pied = corps.split("\n\n", 1)
     lignes = lignes.split("\n")
@@ -1397,7 +1398,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     # restent dans le rapport ; rien n'est envoyé s'il n'y en a pas.
     fortes = modeles_forte_baisse(modeles)
     avec_bos = modeles_bos(modeles)
-    # Depuis le 18/12/2026 : plusieurs messages si besoin, pour recevoir tous les modèles à 3/5 ou plus
+    # Depuis le 18/12/2026 : plusieurs messages si besoin, pour recevoir tous les modèles à 4/5 ou plus
     a_lire = messages_methode(methode, set(etat.get("liste_methode") or []), args.lien,
                               notes_hier=etat.get("notes_methode") or {})
     (args.sortie / "notification.md").write_text(

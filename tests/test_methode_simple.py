@@ -145,21 +145,22 @@ def test_notification_de_la_methode_avec_la_vue():
     vieux = dict(base, actif="SLB", nom="Schlumberger", ut="D", type_range="jambe")
     retenus = sr.modeles_methode(sr.modeles_en_cours([base, vieux]))
     assert [m["actif"] for m in retenus] == ["AOS"]
-    # 18/12/2026 : seulement les notes d'au moins 3/5, ou les notes qui ont changé depuis la veille
+    # 18/12/2026 : seulement les notes d'au moins 4/5, ou les notes qui ont changé depuis la veille
     titre, corps = sr.message_methode(retenus)
-    assert titre == "Baisse/hausse de 10 % : aucun modèle à 3/5 ou plus"
-    assert "1 autre sous 3/5 sans changement de note" in corps
+    assert titre == "Baisse/hausse de 10 % : aucun modèle à 4/5 ou plus"
+    assert "1 autre sous 4/5 sans changement de note" in corps
     cle = sr.cle_range(base)
     titre, corps = sr.message_methode(retenus, {cle}, notes_hier={cle: 1.0})
     assert titre == "Baisse/hausse de 10 % : 1 modèle (dont 0 🆕)"
     assert corps.split("\n")[0] == ("• AOS (A. O. Smith) · vue W · bas sem. 07/04/25 → haut sem. 12/05/25 · note 2/5"
                                     " (hier 1/5)")
     assert "1 autre" not in sr.message_methode(retenus, {cle}, notes_hier={cle: 1.0})[1]
-    assert sr.message_methode(retenus, {cle}, notes_hier={cle: 2.0})[0].endswith("aucun modèle à 3/5 ou plus")
-    trois = dict(base, bas_note=3.0)
+    assert sr.message_methode(retenus, {cle}, notes_hier={cle: 2.0})[0].endswith("aucun modèle à 4/5 ou plus")
+    trois = dict(base, bas_note=4.0)
+    assert sr.message_methode([dict(base, bas_note=3.5)])[0].endswith("aucun modèle à 4/5 ou plus")
     titre, corps = sr.message_methode([trois])
     assert titre == "Baisse/hausse de 10 % : 1 modèle (dont 1 🆕)"
-    assert corps.split("\n")[0] == "• 🆕 AOS (A. O. Smith) · vue W · bas sem. 07/04/25 → haut sem. 12/05/25 · note 3/5"
+    assert corps.split("\n")[0] == "• 🆕 AOS (A. O. Smith) · vue W · bas sem. 07/04/25 → haut sem. 12/05/25 · note 4/5"
     etat = sr.etat_suivant({}, [], MAINTENANT, [], [], [], [cle], sr.notes_des_modeles(retenus))
     assert etat["liste_methode"] == [cle] and etat["notes_methode"] == {cle: 2.0}
     assert sr.etat_suivant(etat, [], MAINTENANT)["notes_methode"] == {cle: 2.0}
@@ -179,7 +180,7 @@ def test_notification_de_la_methode_avec_la_vue():
     assert sum(c.count("• ") for _, c in msgs) == 30 and "autres dans le rapport" not in msgs[0][1]
     assert len(sr.messages_methode(beaucoup[:2], lien="https://exemple")) == 1
     seul = sr.messages_methode(retenus, lien="https://exemple")
-    assert len(seul) == 1 and seul[0][0].endswith("aucun modèle à 3/5 ou plus") and "https://exemple" in seul[0][1]
+    assert len(seul) == 1 and seul[0][0].endswith("aucun modèle à 4/5 ou plus") and "https://exemple" in seul[0][1]
     assert sr.messages_methode([]) == []
     assert sr._type(base) == "après une baisse de plus de 10 %"
 

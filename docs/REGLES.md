@@ -364,3 +364,7 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     (`scanner_ranges.messages_methode`). Meilleures notes d'abord ; titres « (1/4) », « (2/4) »… ; légende et
     lien du rapport à la fin du 1er. Les messages sont envoyés à l'envers pour que le 1er soit en haut du
     téléphone. Exemple du 18/12/2026 : 115 modèles en 4 messages.
+21. **Notification à partir de 4/5** (18/12/2026, au lieu de 3/5) : `NOTE_MIN_NOTIF = 4`. Les modèles sous
+    4/5 ne sont envoyés que le jour où leur note change ; tous restent dans le rapport. Sur l'historique, les
+    modèles à 4/5 ou plus vont au bout 35 % du temps, contre 22 % à 3/5. Le 18/12/2026 : 83 modèles au lieu
+    de 115.
