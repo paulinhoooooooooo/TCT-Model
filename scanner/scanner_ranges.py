@@ -1391,7 +1391,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     methode = modeles_methode(modeles)
     (args.sortie / "rapport_ranges.md").write_text(
         rapport(lignes, nouvelles, maintenant, len(actifs), erreurs, args.jours, methode), encoding="utf-8")
-    cols = [c for c in (lignes[0].keys() if lignes else []) if not c.endswith("_ts")]
+    # toutes les colonnes de toutes les lignes (les ranges de la méthode en ont de plus : mouvement_10, vues…)
+    cols = list(dict.fromkeys(c for ln in lignes for c in ln if not c.endswith("_ts")))
     pd.DataFrame(lignes, columns=cols or None).to_csv(args.sortie / "ranges.csv", index=False)
     # Notification de la nuit (depuis le 17/12/2026) : seulement les modèles de la méthode sans BOS (baisse
     # ou hausse de plus de 10 %, vue la plus haute). Avant : BOS (10/12), forte baisse (18/11). Les autres
