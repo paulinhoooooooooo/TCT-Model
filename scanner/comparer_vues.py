@@ -257,11 +257,11 @@ def analyser_note(args: tuple) -> tuple[list[dict], dict]:
                 continue
             comptes["ranges"] += 1
             vues = ms.vues_du_trait(pivots, a, b)
-            bos = {k: ms.debute_par_un_bos(pivots[ut], a_ut, b_ut, k) for k in mr.COTES}
+            bos = ms.debute_par_un_bos(pivots[ut], a_ut, b_ut)
             for g in situations(df, rng, crypto):
                 out.append({"actif": sym, "crypto": crypto, "vue": ut, "type_range": ms.TYPES[a.type],
                             "mouvement": ampleur, "debut_range": df["start"].iloc[a_ut.barre],
-                            "vues": ",".join(vues), "nb_vues": len(vues), "bos_debut": bos[g["cote"]], **g})
+                            "vues": ",".join(vues), "nb_vues": len(vues), "bos_debut": bos, **g})
     return out, comptes
 
 
@@ -297,7 +297,7 @@ def resume_note(sit: pd.DataFrame, comptes: dict) -> str:
     lignes += table("note_et_nb", "Par note et nombre de vues du trait")
     # 18/12/2026 : seuls les ranges qui débutent par un BOS (cas HRL W) ?
     s["bos"] = s["bos_debut"].map({True: "BOS", False: "pas de BOS"}).fillna("pas de point avant")
-    lignes += table("bos", "Le range débute-t-il par un BOS (de son côté) ?")
+    lignes += table("bos", "Le range débute-t-il par un BOS (point haut au-dessus du sommet d'avant) ?")
     s["note4"] = np.where(s["note_actuelle"] >= 4, "note ≥ 4", "note < 4")
     s["note4_et_bos"] = s["note4"] + " · " + s["bos"]
     lignes += table("note4_et_bos", "Note ≥ 4 (notification) et BOS")

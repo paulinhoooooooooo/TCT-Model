@@ -210,8 +210,8 @@ class RangeTCT:
     barre_haut: int = -1                    # bougie du haut actuel (après extension)
     barre_bas: int = -1                     # bougie du bas actuel
     type_range: str = "apres"               # « apres » (après le gros mouvement) ou « jambe »
-    vues: tuple = ()
-    bos_debut: dict = field(default_factory=dict)   # {côté: le range débute par un BOS ?} (essai 18/12/2026)                        # vues où le trait du Zig Zag (premier point → rebond) existe
+    vues: tuple = ()                        # vues où le trait du Zig Zag (premier point → rebond) existe
+    bos_debut: Optional[bool] = None        # le range débute par un BOS ? (essai 18/12/2026)
 
     @property
     def vivant(self) -> bool:

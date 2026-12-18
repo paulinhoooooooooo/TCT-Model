@@ -278,12 +278,7 @@ def test_range_qui_debute_par_un_bos_cas_hrl():
     # HRL W : sommet 29,54, baisse droite jusqu'à 19,93, rebond 23,97, creux 21,07, sommet 25,16, creux 19,18
     p = [Pivot(0, 29.54, "haut", 1), Pivot(10, 19.93, "bas", 11), Pivot(15, 23.97, "haut", 16),
          Pivot(20, 21.07, "bas", 21), Pivot(27, 25.16, "haut", 28), Pivot(38, 19.18, "bas", 39)]
-    # range 19,93 → 23,97 (après la baisse) : pas de BOS pour l'accumulation (23,97 < 29,54) ;
-    # BOS pour la distribution (19,93 sous le creux d'avant ? aucun creux avant : on ne sait pas)
-    assert ms.debute_par_un_bos(p, p[1], p[2], "bas") is False
-    assert ms.debute_par_un_bos(p, p[1], p[2], "haut") is None
-    # range 25,16 → 19,18 (après la hausse) : 25,16 dépasse 23,97, BOS pour l'accumulation
-    assert ms.debute_par_un_bos(p, p[4], p[5], "bas") is True
-    # distribution : 19,18 passe sous le creux d'avant (21,07)
-    assert ms.debute_par_un_bos(p, p[4], p[5], "haut") is True
-    assert ms.debute_par_un_bos([Pivot(0, 18.0, "bas", 1)] + p, p[1], p[2], "haut") is False
+    assert ms.debute_par_un_bos(p, p[1], p[2]) is False      # 23,97 ne dépasse pas 29,54 : pas de BOS
+    assert ms.debute_par_un_bos(p, p[3], p[4]) is True       # 21,07 → 25,16 : 25,16 dépasse 23,97
+    assert ms.debute_par_un_bos(p, p[4], p[5]) is True       # 25,16 → 19,18 : même point haut
+    assert ms.debute_par_un_bos(p, p[0], p[1]) is None       # pas de sommet avant
