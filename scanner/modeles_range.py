@@ -135,6 +135,8 @@ class Bos:
     debut: pd.Timestamp   # bougie du creux (ou du sommet)
     prise: pd.Timestamp   # bougie (dans l'unité `ut`) où la cible de la 3e touche est atteinte
     casse: Optional[pd.Timestamp] = None   # 1re bougie dont la mèche casse le BOS après la prise
+    vu_jusqu_a: Optional[pd.Timestamp] = None   # fin de la dernière bougie regardée dans l'unité `ut`
+    extreme: float = float("nan")         # point le plus bas (haut) atteint depuis la prise, sans cassure
 
 
 @dataclass
@@ -746,6 +748,46 @@ def niveau_liquidite(barres: SourceBarres, cascade: list[str], cote: str, debut:
     return None
 
 
+def bos_dans_la_jambe(piv: list, d: int, k2: int, kp: int, cote: str):
+    """Dernier creux (accumulation) ou dernier sommet (distribution) entre la 2e touche (barre k2) et la prise
+    (barre kp), après le point le plus haut (ou le plus bas) de cette jambe ; parmi les pivots `piv` d'un Zig Zag
+    calculé à partir de la barre d, confirmés au plus tard à kp. None si la jambe n'en a pas."""
+    oppose = "haut" if cote == "bas" else "bas"
+    entre = [p for p in piv if k2 < p.barre + d < kp and p.confirme + d <= kp]
+    sommets = [p for p in entre if p.type == oppose]
+    if not sommets:
+        return None
+    top = (max if cote == "bas" else min)(sommets, key=lambda p: p.prix)
+    apres = [p for p in entre if p.type == cote and p.barre > top.barre]
+    return apres[-1] if apres else None
+
+
+def suivre_le_bos(hi, lo, cl, op, k2: int, kp: int, kb: int, prix: float, cote: str, ext: float,
+                  depart: int, contexte: int = 30) -> tuple:
+    """Suit le BOS à partir de la barre `depart` : cassé dès qu'une mèche le dépasse. Si le prix va plus bas (plus
+    haut pour une distribution) sans le casser, il va chercher la zone suivante (la zone de demande après la
+    liquidité) : le BOS devient le dernier creux avant ce nouveau plus bas, s'il est plus proche (19/12/2026). Pour
+    la bougie du nouveau plus bas, c'est sa clôture qui compte (on ne sait pas si sa mèche vient avant ou après).
+    Renvoie (barre de la cassure ou None, barre de la prise, barre du BOS, prix du BOS, point extrême)."""
+    bas = cote == "bas"
+    tout, d = None, max(0, k2 - contexte)
+    for j in range(depart, len(hi)):
+        if (lo[j] < ext) if bas else (hi[j] > ext):
+            ext = lo[j] if bas else hi[j]
+            if tout is None:
+                tout = zigzag(hi[d:], lo[d:], cl[d:], op[d:])
+            nb = bos_dans_la_jambe(tout, d, k2, j, cote)
+            if nb is not None and ((nb.prix < prix) if bas else (nb.prix > prix)):
+                kb, prix = nb.barre + d, nb.prix
+            kp = j
+            if (cl[j] >= prix) if bas else (cl[j] <= prix):
+                return j, kp, kb, prix, ext
+            continue
+        if (hi[j] >= prix) if bas else (lo[j] <= prix):
+            return j, kp, kb, prix, ext
+    return None, kp, kb, prix, ext
+
+
 def niveau_bos(barres: SourceBarres, cascade: list[str], cote: str, debut2: pd.Timestamp, fin2: pd.Timestamp,
                debut3: pd.Timestamp, fin3: pd.Timestamp, cible: float, contexte: int = 30) -> Optional[Bos]:
     """BOS d'une 3e touche (18/12/2026). Sur la jambe du Zig Zag entre la 2e touche (bougie [debut2, fin2) de la vue)
@@ -754,8 +796,8 @@ def niveau_bos(barres: SourceBarres, cascade: list[str], cote: str, debut2: pd.T
     haut (ou le plus bas) de cette jambe. Comme pour la liquidité : rien dans une unité de temps, on descend.
 
     Le BOS est cassé dès qu'une mèche le dépasse après la prise (pour la bougie de la prise elle-même : sa
-    clôture, on ne sait pas si sa mèche vient avant ou après) ; `casse` regarde jusqu'à `fin3`."""
-    oppose = "haut" if cote == "bas" else "bas"
+    clôture, on ne sait pas si sa mèche vient avant ou après) ; `casse` regarde jusqu'à `fin3`. Si le prix va
+    plus bas avant la cassure, le BOS suit le nouveau plus bas (suivre_le_bos, 19/12/2026)."""
     for ut in cascade:
         df = barres(ut, debut2 - pd.Timedelta(days=10), fin3)
         if df is None or df.empty:
@@ -773,24 +815,16 @@ def niveau_bos(barres: SourceBarres, cascade: list[str], cote: str, debut2: pd.T
             continue
         d = max(0, k2 - contexte)
         piv = zigzag(hi[d:kp + 1], lo[d:kp + 1], cl[d:kp + 1], op[d:kp + 1])
-        entre = [p for p in piv if k2 < p.barre + d < kp and p.confirme + d <= kp]
-        sommets = [p for p in entre if p.type == oppose]
-        if not sommets:
-            continue                               # jambe sans sommet (ou creux) : unité de temps inférieure
-        top = (max if cote == "bas" else min)(sommets, key=lambda p: p.prix)
-        apres = [p for p in entre if p.type == cote and p.barre > top.barre]
-        if not apres:
-            continue                               # descente droite jusqu'à la prise : unité de temps inférieure
-        b = apres[-1]
-        casse = None
-        if (cote == "bas" and cl[kp] >= b.prix) or (cote == "haut" and cl[kp] <= b.prix):
-            casse = st.iat[kp]
+        b = bos_dans_la_jambe(piv, d, k2, kp, cote)
+        if b is None:
+            continue                               # pas de sommet, ou descente droite : unité de temps inférieure
+        kb, prix, ext = b.barre + d, b.prix, (lo[kp] if cote == "bas" else hi[kp])
+        if (cote == "bas" and cl[kp] >= prix) or (cote == "haut" and cl[kp] <= prix):
+            jc = kp
         else:
-            for j in range(kp + 1, len(df)):
-                if (cote == "bas" and hi[j] >= b.prix) or (cote == "haut" and lo[j] <= b.prix):
-                    casse = st.iat[j]
-                    break
-        return Bos(ut, prix=b.prix, debut=st.iat[b.barre + d], prise=st.iat[kp], casse=casse)
+            jc, kp, kb, prix, ext = suivre_le_bos(hi, lo, cl, op, k2, kp, kb, prix, cote, ext, kp + 1, contexte)
+        return Bos(ut, prix=prix, debut=st.iat[kb], prise=st.iat[kp], casse=st.iat[jc] if jc is not None else None,
+                   vu_jusqu_a=df["end"].iat[-1], extreme=ext)
     return None
 
 

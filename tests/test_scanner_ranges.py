@@ -337,6 +337,65 @@ def test_bos_dernier_creux_entre_la_2e_touche_et_la_prise_de_liquidite():
                          td[2], td[6], td[16], td.iloc[-1] + pd.Timedelta(hours=1), 101.5) is None
 
 
+def test_bos_suit_le_nouveau_plus_bas_avant_la_cassure():
+    # 19/12/2026 : liquidité prise (t18), petit rebond sans casser 105,3, puis le prix va chercher la zone de
+    # demande plus bas (96,8 en t24) : le BOS devient le dernier creux avant ce nouveau plus bas (100,8 en t19)
+    h1 = _barres_1h([106, 105, 103, 101, 100.5, 102, 104, 106, 108, 110, 109, 107, 105.5, 107, 108.5, 107, 105, 103,
+                     101, 102, 103.5, 102, 100, 98, 97, 99, 101.5, 104, 106])
+    t = h1["start"]
+
+    def barres(ut, debut, fin):
+        return h1[(h1["start"] >= debut) & (h1["start"] < fin)] if ut == "1h" else pd.DataFrame(columns=h1.columns)
+
+    bos = mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t.iloc[-1] + pd.Timedelta(hours=1), 101.5)
+    assert bos.prix == pytest.approx(100.8) and bos.debut == t[19]
+    assert bos.prise == t[24] and bos.extreme == pytest.approx(96.8)
+    assert bos.casse == t[26]                                   # avant : 105,3, cassé seulement en t28
+    # pas encore cassé : la fenêtre s'arrête au nouveau plus bas
+    pas_encore = mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t[25], 101.5)
+    assert pas_encore.casse is None and pas_encore.prix == pytest.approx(100.8)
+    assert pas_encore.vu_jusqu_a == t[25]
+
+
+def test_versions_a_et_b_de_la_notification():
+    maintenant = pd.Timestamp("2026-12-19 01:00", tz="UTC")
+    base = {"actif": "AOS", "nom": "A. O. Smith", "classe": "action", "ut": "D", "type_range": "baisse",
+            "vivant": True, "taille": 0.3, "range_premier": "bas", "range_bas_date": "07/04/26",
+            "range_haut_date": "12/05/26", "haut_touches": 1, "bas_touches": 2, "bas_retour_milieu": True,
+            "haut_retour_milieu": False, "bas_alerte_ts": maintenant, "haut_alerte_ts": None, "bas_note": 4.5,
+            "debut_impulsion": "2026-04-07", "fin_impulsion": "2026-05-12", "cours": 103.0, "bas_cible_3e": 100.0}
+    loin = dict(base, actif="LOIN", cours=110.0)
+    faible = dict(base, actif="FAIB", bas_note=3.5)
+    zone = dict(base, actif="ZONE", bas_touches=3, bas_retour_milieu=False, bas_touche3_en_cours=True,
+                bas_touche3_date="14/12/26", bas_note=5.0, bas_bos=105.3, bas_bos_casse_le="")
+    tard = dict(zone, actif="TARD", bas_bos_hors_temps=True)
+    casse = dict(zone, actif="CASS", bas_bos_casse_le="18/12/2026")
+    vieux = dict(zone, actif="VIEU", bas_bos_casse_le="10/12/2026")
+    modeles = [base, loin, faible, zone, tard, casse, vieux]
+    assert sr.distance_a_la_cible(base, "bas") == pytest.approx(0.03)
+    etapes = sr.version_a(modeles, set(), maintenant)
+    assert [[m["actif"] for m in etapes[k]] for k in ("bos", "zone", "approche")] == [["CASS"], ["ZONE"], ["AOS", "LOIN"]]
+    # une cassure n'est annoncée qu'une fois
+    assert sr.version_a(modeles, {sr.cle_range(casse)}, maintenant)["bos"] == []
+    assert [m["actif"] for m in sr.version_b(modeles)] == ["AOS"]
+    (titre, corps), = sr.messages_version_a(etapes, lien="https://exemple")
+    assert titre == "Version A · 3 étapes : 4 modèles (dont 4 🆕)"
+    assert corps.split("\n")[:3] == ["✅ BOS cassé : 3e touche validée (1)",
+                                     "• 🆕 CASS (A. O. Smith) · bas 07/04/26 → haut 12/05/26 · 3e touche faite le "
+                                     "14/12/26 · BOS cassé le 18/12 · note 5/5",
+                                     "🎯 Zone touchée : attend la cassure du BOS (1)"]
+    assert "Rapport complet : https://exemple" in corps
+    (titre, corps), = sr.messages_version_b(sr.version_b(modeles), {sr.cle_range(base)})
+    assert titre == "Version B · à moins de 5 % de la zone : 1 modèle (dont 0 🆕)"
+    assert corps.split("\n")[0] == "• AOS (A. O. Smith) · bas 07/04/26 → haut 12/05/26 · note 4,5/5 · zone 100,00 à 3 %"
+    assert sr.messages_version_b([])[0][0] == "Version B · aucun modèle à moins de 5 % de sa zone"
+    assert sr.messages_version_a({"bos": [], "zone": [], "approche": []})[0][0].endswith("aucun modèle à 4/5 ou plus")
+    beaucoup = [dict(base, actif=f"A{k:02d}") for k in range(40)]
+    msgs = sr.messages_version_b(beaucoup, max_octets=1000)
+    assert len(msgs) > 1 and all(len(c.encode()) <= 1000 for _, c in msgs)
+    assert sum(c.count("• ") for _, c in msgs) == 40
+
+
 def test_stop_sous_le_2e_point_ou_le_3e_s_il_est_plus_bas():
     # BE (range W) : 2e point 136,88, 3e point 170,91 : stop sous le 2e point, 15 % au-dessus = 157,41
     assert sr.point_du_stop("bas", 136.88, 170.91) == 136.88

@@ -409,3 +409,16 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     en D, pas de creux entre les deux ; en 4h, dernier creux 182,10 (08/12) = BOS. Mèche au-dessus le 14/12
     (186,50) : BOS cassé. Stop sous le 2e point (136,88) : au-delà de 157,41 il est trop loin ; cours 192,02 :
     caché.
+27. **Le BOS suit le nouveau plus bas (19/12/2026).** Si la liquidité est prise et que le prix va chercher
+    plus bas (la zone de demande) sans casser le BOS, le BOS devient le dernier creux avant ce nouveau plus bas,
+    s'il est plus proche (le dernier sommet avant le nouveau plus haut pour une distribution). D'abord dans
+    l'unité où le BOS a été trouvé, puis sur les bougies D.
+28. **Essai du 19/12/2026 : deux notifications à comparer**, modèles à 4/5 ou plus seulement.
+    - **Version A, 3 étapes.** 👀 en approche : 3e touche pas encore faite. 🎯 zone touchée : la zone
+      (liquidité, zone de demande ou bas du range) est touchée et le BOS n'est pas encore cassé ; il doit
+      casser avant la fin du temps (2e touche + écart entre la 1re et la 2e touche), sinon le modèle est
+      retiré. ✅ BOS cassé = 3e touche validée : annoncé une seule fois (cassure de moins de 3 jours), puis
+      retiré.
+    - **Version B, prévenir avant la zone.** Seulement les modèles qui attendent leur 3e touche et dont le
+      cours est à moins de 5 % de la cible (la 1re zone que le prix rencontre : la liquidité, sinon la zone
+      de demande, sinon le bas du range). Une fois la zone touchée, le modèle n'est plus envoyé.

@@ -639,11 +639,25 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
                         df.at[b2, "end"], df.at[c, "start"], df.at[c, "end"], cible)
     if bos is None or bos.casse is not None:
         return bos
-    jour = actif.serie("D")
-    suite = jour[jour["start"] >= df.at[c, "end"]]
-    m = (suite["high"] >= bos.prix) if cote == "bas" else (suite["low"] <= bos.prix)
-    if m.any():
-        bos.casse = suite.loc[m, "start"].iloc[0]
+    # après les bougies regardées dans l'unité du BOS : bougies D. Si le prix va plus bas sans casser le BOS, le
+    # BOS suit le nouveau plus bas (dernier creux D avant lui, s'il est plus proche ; 19/12/2026)
+    jour = actif.serie("D").reset_index(drop=True)
+    depart = bos.vu_jusqu_a if bos.vu_jusqu_a is not None else df.at[c, "end"]
+    suite = np.flatnonzero((jour["start"] >= depart).to_numpy())
+    if not len(suite):
+        return bos
+    hi, lo, cl, op = (jour[x].to_numpy(float) for x in ("high", "low", "close", "open"))
+    k2 = mr._position_extreme(jour, df.at[b2, "start"], df.at[b2, "end"], cote)
+    if k2 is None or k2 >= suite[0]:
+        k2 = max(0, int(suite[0]) - 1)
+    jc, kp, kb, prix, ext = mr.suivre_le_bos(hi, lo, cl, op, k2, -1, -1, bos.prix, cote, bos.extreme, int(suite[0]))
+    if kb != -1:                                  # nouveau BOS, sur les bougies D
+        bos.ut, bos.prix, bos.debut = "D", prix, jour.at[kb, "start"]
+    if kp != -1:
+        bos.prise = jour.at[kp, "start"]
+    bos.extreme = ext
+    if jc is not None:
+        bos.casse = jour.at[jc, "start"]
     return bos
 
 
@@ -757,6 +771,9 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_bos_ut"] = bos.ut if bos else ""
         ligne[f"{cote}_bos_date"] = _date(bos.debut) if bos else ""
         ligne[f"{cote}_bos_casse_le"] = _date(bos.casse) if casse else ""
+        # version A (essai du 19/12/2026) : le BOS doit casser avant la fin du temps (2e touche + écart 1re → 2e)
+        ligne[f"{cote}_bos_hors_temps"] = bool(a_l_heure and bos is not None and not casse
+                                               and len(df) - 1 - b2 > b2 - b1)
         if casse or bos is None:
             trop_loin = a_l_heure and trop_loin_du_stop(cote, dernier, stop)
         else:
@@ -1381,6 +1398,152 @@ def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optiona
     return _message_liste(modeles, veille, lien, "Après BOS", pied, max_octets)
 
 
+# =============================================================================
+# Essai du 19/12/2026 : deux notifications, version A (3 étapes) et version B (prévenir avant la zone)
+# =============================================================================
+
+NOTE_MIN_ESSAI = 4.0      # les deux versions : modèles à 4/5 ou plus seulement
+PROCHE_CIBLE = 0.05       # version B : cours à moins de 5 % de la cible de la 3e touche
+JOURS_ANNONCE_BOS = 3     # version A : une cassure de BOS plus ancienne n'est plus annoncée
+
+
+def distance_a_la_cible(ln: dict, cote: Optional[str]) -> float:
+    """Écart entre le cours et la cible de la 3e touche (la 1re zone que le prix rencontre : la liquidité, sinon
+    la zone de demande, sinon le bas du range), en fraction : 0,03 = la cible est 3 % sous le cours (accumulation)
+    ou 3 % au-dessus (distribution). NaN si l'un des deux manque."""
+    try:
+        cours, cible = float(ln.get("cours")), float(ln.get(f"{cote}_cible_3e"))
+    except (TypeError, ValueError):
+        return np.nan
+    if math.isnan(cours) or math.isnan(cible) or cours <= 0 or cible <= 0:
+        return np.nan
+    return cours / cible - 1 if cote == "bas" else cible / cours - 1
+
+
+def etape_a(ln: dict) -> Optional[str]:
+    """Version A : « approche » (3e touche pas encore faite), « zone » (zone touchée, BOS pas encore cassé et
+    encore dans le temps), « bos » (BOS cassé : 3e touche validée) ; None sinon."""
+    cote = cote_modele(ln)
+    if cote is None:
+        return None
+    if not ln.get(f"{cote}_touche3_en_cours"):
+        return "approche"
+    if ln.get(f"{cote}_bos_casse_le"):
+        return "bos"
+    if ln.get(f"{cote}_bos_hors_temps"):
+        return None
+    return "zone"
+
+
+def version_a(modeles: list[dict], annonces: Optional[set] = None,
+              maintenant: Optional[pd.Timestamp] = None) -> dict:
+    """{"bos": […], "zone": […], "approche": […]} : modèles à 4/5 ou plus de chaque étape. Une cassure de BOS
+    n'est annoncée qu'une fois (`annonces` : ranges déjà annoncés) et seulement si elle a moins de 3 jours."""
+    annonces = annonces or set()
+    out = {"bos": [], "zone": [], "approche": []}
+    for ln in modeles:
+        cote, e = cote_modele(ln), etape_a(ln)
+        if e is None or not _note(ln, cote) >= NOTE_MIN_ESSAI:
+            continue
+        if e == "bos":
+            if cle_range(ln) in annonces:
+                continue
+            quand = pd.to_datetime(ln[f"{cote}_bos_casse_le"], format="%d/%m/%Y", errors="coerce")
+            if maintenant is not None and (pd.isna(quand) or quand.tz_localize("UTC") < maintenant.normalize()
+                                           - pd.Timedelta(days=JOURS_ANNONCE_BOS)):
+                continue
+        out[e].append(ln)
+    return out
+
+
+def version_b(modeles: list[dict]) -> list[dict]:
+    """Version B : modèles à 4/5 ou plus qui attendent leur 3e touche, cours à moins de 5 % de la zone."""
+    out = []
+    for ln in modeles:
+        cote = cote_modele(ln)
+        if (cote is not None and not ln.get(f"{cote}_touche3_en_cours") and _note(ln, cote) >= NOTE_MIN_ESSAI
+                and distance_a_la_cible(ln, cote) <= PROCHE_CIBLE):
+            out.append(ln)
+    return out
+
+
+def _decouper(titre: str, lignes: list[str], pied: str, lien: Optional[str],
+              max_octets: int = 3700) -> list[tuple[str, str]]:
+    """Messages d'au plus `max_octets` octets ; la légende et le lien du rapport à la fin du 1er."""
+    if lien:
+        pied += f"\nRapport complet : {lien}"
+    if not lignes:
+        return [(titre, pied)]
+    paquets, courant = [], []
+    for ligne in lignes:
+        limite = max_octets - (len(("\n\n" + pied).encode()) if not paquets else 0)
+        if courant and len("\n".join(courant + [ligne]).encode()) > limite:
+            paquets.append(courant)
+            courant = []
+        courant.append(ligne)
+    paquets.append(courant)
+    n = len(paquets)
+    out = []
+    for k, paquet in enumerate(paquets, 1):
+        t = titre if n == 1 else (titre.replace(" : ", f" ({k}/{n}) : ", 1) if k == 1 else f"{titre.split(' : ')[0]} ({k}/{n})")
+        out.append((t, "\n".join(paquet) + ("\n\n" + pied if k == 1 else "")))
+    return out
+
+
+def _ordre_note(ln: dict) -> tuple:
+    n = _note(ln, cote_modele(ln))
+    return (-(n if not math.isnan(n) else -1), ln["actif"], str(ln.get("ut")))
+
+
+def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optional[str] = None,
+                       max_octets: int = 3700, notes_hier: Optional[dict] = None) -> list[tuple[str, str]]:
+    """Notification de la version A : ✅ BOS cassé, 🎯 zone touchée, 👀 en approche."""
+    veille, notes_hier = veille or set(), notes_hier or {}
+    lignes, modeles = [], []
+    for cle, entete in (("bos", "✅ BOS cassé : 3e touche validée"),
+                        ("zone", "🎯 Zone touchée : attend la cassure du BOS"),
+                        ("approche", "👀 En approche de la zone")):
+        if not etapes.get(cle):
+            continue
+        lignes.append(f"{entete} ({len(etapes[cle])})")
+        for ln in sorted(etapes[cle], key=_ordre_note):
+            nouveau = "🆕 " if cle_range(ln) not in veille else ""
+            lignes.append(ligne_courte(ln, cote_modele(ln), nouveau, notes_hier.get(cle_range(ln), np.nan)))
+            modeles.append(ln)
+    pied = ("Version A (essai) : 3 étapes, modèles à 4/5 ou plus. 👀 3e touche pas encore faite. 🎯 la zone "
+            "(liquidité, zone de demande ou bas du range) est touchée, le BOS n'est pas encore cassé : il doit "
+            "casser avant la fin du temps (2e touche + écart entre la 1re et la 2e) ; si le prix va plus bas, le BOS "
+            "suit le nouveau plus bas. ✅ BOS cassé : annoncé une seule fois, puis retiré.")
+    if not modeles:
+        return _decouper("Version A · 3 étapes : aucun modèle à 4/5 ou plus", [], pied, lien, max_octets)
+    k = sum(cle_range(ln) not in veille for ln in modeles)
+    titre = f"Version A · 3 étapes : {len(modeles)} modèle{'s' if len(modeles) > 1 else ''} (dont {k} 🆕)"
+    return _decouper(titre, lignes, pied, lien, max_octets)
+
+
+def messages_version_b(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
+                       max_octets: int = 3700, notes_hier: Optional[dict] = None) -> list[tuple[str, str]]:
+    """Notification de la version B : modèles à moins de 5 % de leur zone, avec le niveau de la zone."""
+    veille, notes_hier = veille or set(), notes_hier or {}
+    lignes = []
+    for ln in sorted(modeles, key=_ordre_note):
+        cote = cote_modele(ln)
+        nouveau = "🆕 " if cle_range(ln) not in veille else ""
+        d = distance_a_la_cible(ln, cote)
+        lignes.append(ligne_courte(ln, cote, nouveau, notes_hier.get(cle_range(ln), np.nan))
+                      + f" · zone {_p(ln[f'{cote}_cible_3e'])} à {max(0, round(100 * d))} %")
+    pied = (f"Version B (essai) : modèles à 4/5 ou plus dont le cours est à moins de {round(100 * PROCHE_CIBLE)} % "
+            "de la zone de la 3e touche (la liquidité, sinon la zone de demande). Une fois la zone touchée, le "
+            "modèle n'est plus envoyé : la suite se lit sur le graphique.")
+    if not lignes:
+        return _decouper(f"Version B · aucun modèle à moins de {round(100 * PROCHE_CIBLE)} % de sa zone", [],
+                         pied, lien, max_octets)
+    k = sum(cle_range(ln) not in veille for ln in modeles)
+    titre = (f"Version B · à moins de {round(100 * PROCHE_CIBLE)} % de la zone : {len(modeles)} "
+             f"modèle{'s' if len(modeles) > 1 else ''} (dont {k} 🆕)")
+    return _decouper(titre, lignes, pied, lien, max_octets)
+
+
 def ordre_d_envoi(messages: list) -> list:
     """ntfy affiche le dernier message reçu en haut : on envoie à l'envers pour que le 1er message du D
     se retrouve en haut du téléphone, et que la liste se lise de haut en bas (D, puis 4h)."""
@@ -1492,8 +1655,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     fortes = modeles_forte_baisse(modeles)
     avec_bos = modeles_bos(modeles)
     # Depuis le 18/12/2026 : plusieurs messages si besoin, pour recevoir tous les modèles à 4/5 ou plus
-    a_lire = messages_methode(methode, set(etat.get("liste_methode") or []), args.lien,
-                              notes_hier=etat.get("notes_methode") or {})
+    # Essai du 19/12/2026 : deux notifications à comparer, version A (3 étapes) puis version B (à moins de 5 %
+    # de la zone), modèles à 4/5 ou plus seulement
+    veille = set(etat.get("liste_methode") or [])
+    notes_hier = etat.get("notes_methode") or {}
+    annonces = set(etat.get("bos_annonces") or [])
+    etapes = version_a(methode, annonces, maintenant)
+    proches = version_b(methode)
+    a_lire = (messages_version_a(etapes, veille, args.lien, notes_hier=notes_hier)
+              + messages_version_b(proches, veille, args.lien, notes_hier=notes_hier))
+    with open(args.sortie / "rapport_ranges.md", "a", encoding="utf-8") as f:
+        f.write("\n\n## Essai : version A et version B (notifications de la nuit)\n\n"
+                + "\n\n".join(f"### {t}\n\n" + m.replace("\n", "  \n") for t, m in a_lire) + "\n")
     (args.sortie / "notification.md").write_text(
         "\n\n".join(f"# {t}\n\n{m}" for t, m in a_lire) or "Aucun modèle (méthode du 17/12/2026) : pas de notification.",
         encoding="utf-8")
@@ -1512,10 +1685,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     liste_bos = [cle_range(ln) for ln in avec_bos] if envoye else None
     liste_methode = [cle_range(ln) for ln in methode] if envoye else None
     notes_methode = notes_des_modeles(methode) if envoye else None
-    (args.sortie / "etat_ranges.json").write_text(
-        json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb, liste_bos,
-                                liste_methode, notes_methode),
-                   ensure_ascii=False, indent=1), encoding="utf-8")
+    suivant = etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb, liste_bos,
+                           liste_methode, notes_methode)
+    # version A : cassures de BOS déjà annoncées (une seule annonce par range)
+    suivant["bos_annonces"] = sorted(annonces | ({cle_range(ln) for ln in etapes["bos"]} if envoye else set()))
+    (args.sortie / "etat_ranges.json").write_text(json.dumps(suivant, ensure_ascii=False, indent=1),
+                                                  encoding="utf-8")
     print(f"{len(recentes)} alerte(s) récente(s), {len(nouvelles)} nouvelle(s) ; rapport : "
           f"{args.sortie / 'rapport_ranges.md'}")
     # Trop d'actifs en échec : données manquantes, le passage est signalé en échec
