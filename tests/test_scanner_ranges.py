@@ -288,6 +288,22 @@ def test_note_sur_5_de_la_3e_touche():
     assert np.isnan(sr.note_sur_5(np.nan, 14, 8))
 
 
+def test_3e_touche_faite_tant_que_le_prix_reste_dans_le_quart():
+    # range 100 – 140 : le 0,25 du bas est à 110 ; 3e touche sur la bougie 2
+    df = pd.DataFrame({"open": [120, 112, 104, 103, 105], "high": [121, 113, 105, 106, 109.5],
+                       "low": [118, 104, 99, 101, 102], "close": [119, 105, 101, 104, 108]})
+    assert not sr.repasse_le_quart(df, 2, "bas", 140, 100)
+    assert sr.repasse_le_quart(df.assign(high=[121, 113, 105, 106, 110.5]), 2, "bas", 140, 100)
+    assert sr.repasse_le_quart(df.assign(close=[119, 105, 111, 104, 108]), 2, "bas", 140, 100)
+    # côté haut : le 0,25 du haut est à 130
+    dh = pd.DataFrame({"open": [130, 138], "high": [141, 139], "low": [129, 131], "close": [139, 135]})
+    assert not sr.repasse_le_quart(dh, 0, "haut", 140, 100)
+    assert sr.repasse_le_quart(dh.assign(low=[129, 129.5]), 0, "haut", 140, 100)
+    # note : 5/5 si la touche est arrivée dans le 1/3 du temps, 4/5 après, + 0,5 si le range fait 30 %
+    assert sr.note_touche_faite(14, 6) == 5 and sr.note_touche_faite(14, 9) == 4
+    assert sr.note_touche_faite(14, 6, gain=0.4) == 5.5
+
+
 def test_note_dans_la_notification_meilleures_notes_en_haut():
     def modele(actif, note):
         return dict(ligne(actif=actif, alerte=MAINTENANT, sens="bas"), forte_baisse=0.35, bas_note=note)

@@ -345,3 +345,17 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
       (`scanner_ranges.GAIN_INTERESSANT`). La note va donc jusqu'à 5,5.
     - Une note calée sur l'historique (4,5 points pour la chance d'aller au bout) a été essayée le même
       jour puis abandonnée : on garde le calcul d'avant.
+
+### Ajouts du 18/12/2026 : 3e touche faite, notification à partir de 3/5
+
+18. **Un modèle dont la 3e touche est faite reste affiché tant que le prix n'est pas reparti au-delà du
+    0,25** de son côté (la moitié de la moitié du range : bas + 25 % de la hauteur pour une accumulation,
+    haut − 25 % pour une distribution ; mèches, `scanner_ranges.repasse_le_quart`). La 3e touche doit être
+    arrivée à l'heure (avant la fin de l'écart 1re → 2e touche).
+    - Sa note est **5/5** (la cible est atteinte), 4/5 si la touche est arrivée après le 1/3 du temps,
+      + 0,5 si le range fait au moins 30 %. La ligne indique « 3e touche faite le … ».
+    - Avant : le modèle sortait de la liste dès la 3e touche, donc le 5/5 n'arrivait presque jamais
+      (0,7 % des cas dans l'essai sur l'historique).
+19. **La notification ne garde que les modèles notés au moins 3/5** (`NOTE_MIN_NOTIF`). Les autres ne sont
+    envoyés que le jour où leur note change (« note 2/5 (hier 1/5) ») ; les notes de la veille sont gardées
+    dans l'état (`notes_methode`). Tous restent dans le rapport.

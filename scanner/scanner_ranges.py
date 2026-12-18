@@ -598,6 +598,24 @@ def note_sur_5(chance: float, ecart: float, attente: float, gain: float = np.nan
     return note
 
 
+def repasse_le_quart(df: pd.DataFrame, barre: int, cote: str, haut: float, bas: float) -> bool:
+    """Après la 3e touche (bougie `barre`), le prix est-il reparti au-delà du 0,25 de son côté (la moitié
+    de la moitié du range : bas + 25 % de la hauteur, ou haut − 25 %) ? Mèches ; pour la bougie de la touche
+    elle-même, la clôture (on ne sait pas si sa mèche est venue avant ou après la touche)."""
+    quart = bas + mr.QUART_SEUIL * (haut - bas) if cote == "bas" else haut - mr.QUART_SEUIL * (haut - bas)
+    apres = df.iloc[barre + 1:]
+    if cote == "bas":
+        return bool(df["close"].iloc[barre] >= quart or (apres["high"] >= quart).any())
+    return bool(df["close"].iloc[barre] <= quart or (apres["low"] <= quart).any())
+
+
+def note_touche_faite(ecart: float, delai: float, gain: float = np.nan) -> float:
+    """3e touche faite à l'heure, prix encore dans le quart du range : 5/5 (la cible est atteinte), un point
+    de moins si la touche est arrivée après le 1/3 du temps (`delai` bougies après la 2e touche), + 0,5 si
+    le range fait au moins 30 % (17/12/2026)."""
+    return note_sur_5(1.0, ecart, delai - 1, gain)
+
+
 def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     """Une ligne du rapport pour un range."""
     niv = mr.niveaux(rng.haut, rng.bas)
@@ -655,6 +673,15 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         gain = gain_du_range(cote, rng.haut, rng.bas)
         ligne[f"{cote}_gain"] = gain
         ligne[f"{cote}_note"] = note_sur_5(chance, e, a, gain) if attend else np.nan
+        # 3e touche faite à l'heure, et le prix n'est pas reparti au-delà du 0,25 : le modèle reste affiché
+        c = s.complet
+        touchee = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
+                   and c - b2 <= b2 - b1 and not repasse_le_quart(df, c, cote, rng.haut, rng.bas))
+        ligne[f"{cote}_touche3_en_cours"] = touchee
+        ligne[f"{cote}_touche3_date"] = _quand(df, c, ut, actif.crypto) if c is not None else ""
+        if touchee:
+            ligne[f"{cote}_chance_3e"] = 1.0
+            ligne[f"{cote}_note"] = note_touche_faite(e, c - b2, gain)
         b3 = barre_extreme_apres(df["high"].values, df["low"].values, s.complet, (rng.haut + rng.bas) / 2, cote)
         ligne[f"{cote}_complet_le"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         ligne[f"{cote}_retour_milieu"] = s.arme
@@ -1028,6 +1055,10 @@ def cote_modele(ln: dict) -> Optional[str]:
                 and ln.get(f"{cote}_alerte_ts") is not None
                 and not ln.get(f"{cote}_trop_tard", False)):
             return cote
+        # 3e touche faite à l'heure, sans rebond au-delà du 0,25 : encore affiché, note 5/5 (17/12/2026)
+        if (ln.get(f"{cote}_touche3_en_cours") and ln[f"{autre}_touches"] == 1
+                and ln.get(f"{cote}_alerte_ts") is not None):
+            return cote
     return None
 
 
@@ -1114,19 +1145,24 @@ def modeles_bos(modeles: list[dict]) -> list[dict]:
     return out
 
 
-def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "") -> str:
+def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "", hier: float = np.nan) -> str:
     """Ligne de notification (11/12/2026) : seulement le bas et le haut du range, et la note.
     « • 🆕 ABT (Abbott Laboratories) · bas 28/10/26 → haut 05/11/26 · note 4/5 » ; « distribution »
     seulement pour une distribution (les actions sont toujours en accumulation)."""
     sens = " · distribution" if cote == "haut" else ""
     if ln.get("ut") not in (None, "D"):
         sens += f" · vue {ln['ut']}"                 # méthode du 17/12/2026 : la vue du range
+    faite = f" · 3e touche faite le {ln.get(f'{cote}_touche3_date')}" if cote and ln.get(f"{cote}_touche3_en_cours") else ""
+    n = _note(ln, cote)
+    avant = ""
+    if not (isinstance(hier, float) and math.isnan(hier)) and not math.isnan(n) and n != hier:
+        avant = f" (hier {_note_txt({'x_note': hier}, 'x', '').replace('note ', '')})"
     return (f"• {nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}){sens} · "
-            f"{_range_txt(ln).replace('range : ', '')}{_note_txt(ln, cote)}")
+            f"{_range_txt(ln).replace('range : ', '')}{faite}{_note_txt(ln, cote)}{avant}")
 
 
 def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[str], titre: str, pied: str,
-                   max_octets: int = 3700) -> Optional[tuple[str, str]]:
+                   max_octets: int = 3700, notes_hier: Optional[dict] = None) -> Optional[tuple[str, str]]:
     """Une ligne par modèle (2e touche + retour au 0,5, 3e touche attendue), meilleures notes en haut."""
     if not modeles:
         return None
@@ -1140,7 +1176,7 @@ def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[st
     for ln in sorted(modeles, key=ordre):
         cote = cote_modele(ln)
         nouveau = "🆕 " if cle_range(ln) not in veille else ""
-        lignes.append(ligne_courte(ln, cote, nouveau))
+        lignes.append(ligne_courte(ln, cote, nouveau, (notes_hier or {}).get(cle_range(ln), np.nan)))
     if lien:
         pied += f"\nRapport complet : {lien}"
     corps, gardees = "", 0
@@ -1168,13 +1204,46 @@ def modeles_methode(modeles: list[dict]) -> list[dict]:
     return [ln for ln in modeles if ln.get("type_range") in ms.TYPES.values()]
 
 
+NOTE_MIN_NOTIF = 3.0   # notification : note d'au moins 3/5, ou note qui a changé depuis hier (18/12/2026)
+
+
+def notes_des_modeles(modeles: list[dict]) -> dict:
+    """{range : note} des modèles, gardé pour le lendemain (pour voir si une note a changé)."""
+    out = {}
+    for ln in modeles:
+        n = _note(ln, cote_modele(ln))
+        if not math.isnan(n):
+            out[cle_range(ln)] = n
+    return out
+
+
+def a_notifier(ln: dict, notes_hier: Optional[dict] = None) -> bool:
+    """Un modèle est envoyé si sa note est d'au moins 3/5, ou si elle a changé depuis la veille."""
+    n = _note(ln, cote_modele(ln))
+    if math.isnan(n):
+        return False
+    hier = (notes_hier or {}).get(cle_range(ln))
+    return n >= NOTE_MIN_NOTIF or (hier is not None and hier != n)
+
+
 def message_methode(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
-                    max_octets: int = 3700) -> Optional[tuple[str, str]]:
-    """Notification de la nuit (17/12/2026) : modèles de la méthode sans BOS."""
+                    max_octets: int = 3700, notes_hier: Optional[dict] = None) -> Optional[tuple[str, str]]:
+    """Notification de la nuit (17/12/2026) : modèles de la méthode sans BOS. Depuis le 18/12/2026, seulement
+    ceux qui ont au moins 3/5, et ceux dont la note a changé depuis la veille (« (hier 2/5) »)."""
+    if not modeles:
+        return None
+    envoyes = [ln for ln in modeles if a_notifier(ln, notes_hier)]
+    caches = len(modeles) - len(envoyes)
     pied = ("Après une baisse (ou une hausse) de plus de 10 %, sans BOS : range du point le plus bas (ou haut) "
             "au rebond, 2 touches + retour au 0,5, 3e touche attendue. Vue : la plus haute où le range reste "
-            "visible. Note /5 : chance d'aller chercher la 3e touche à temps.")
-    return _message_liste(modeles, veille, lien, "Baisse/hausse de 10 %", pied, max_octets)
+            "visible. Note /5 : chance d'aller chercher la 3e touche à temps (5/5 quand elle est faite et que le "
+            "prix n'est pas reparti au-delà du 0,25), + 0,5 si le range fait au moins 30 %.")
+    if caches:
+        pied += f"\n{caches} autre{'s' if caches > 1 else ''} sous 3/5 sans changement de note : dans le rapport."
+    if not envoyes:
+        corps = pied + (f"\nRapport complet : {lien}" if lien else "")
+        return "Baisse/hausse de 10 % : aucun modèle à 3/5 ou plus", corps
+    return _message_liste(envoyes, veille, lien, "Baisse/hausse de 10 %", pied, max_octets, notes_hier)
 
 
 def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
@@ -1207,7 +1276,8 @@ def nouvelles_alertes(alertes_recentes: list[dict], etat: dict) -> list[dict]:
 
 def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
                  liste: Optional[list[str]] = None, liste_forte_baisse: Optional[list[str]] = None,
-                 liste_bos: Optional[list[str]] = None, liste_methode: Optional[list[str]] = None) -> dict:
+                 liste_bos: Optional[list[str]] = None, liste_methode: Optional[list[str]] = None,
+                 notes_methode: Optional[dict] = None) -> dict:
     garde = maintenant - pd.Timedelta(days=GARDE_ALERTES)
     memo = {k: v for k, v in (etat.get("alertes_envoyees") or {}).items() if pd.Timestamp(v, tz="UTC") >= garde}
     for a in envoyees:
@@ -1218,7 +1288,9 @@ def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
                                    else etat.get("liste_forte_baisse", [])),
             "liste_bos": sorted(liste_bos) if liste_bos is not None else etat.get("liste_bos", []),
             "liste_methode": (sorted(liste_methode) if liste_methode is not None
-                              else etat.get("liste_methode", []))}
+                              else etat.get("liste_methode", [])),
+            "notes_methode": (dict(sorted(notes_methode.items())) if notes_methode is not None
+                              else etat.get("notes_methode", {}))}
 
 
 # =============================================================================
@@ -1291,7 +1363,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     # restent dans le rapport ; rien n'est envoyé s'il n'y en a pas.
     fortes = modeles_forte_baisse(modeles)
     avec_bos = modeles_bos(modeles)
-    m_methode = message_methode(methode, set(etat.get("liste_methode") or []), args.lien)
+    m_methode = message_methode(methode, set(etat.get("liste_methode") or []), args.lien,
+                                notes_hier=etat.get("notes_methode") or {})
     a_envoyer = [m_methode] if m_methode else []
     (args.sortie / "notification.md").write_text(
         "\n\n".join(f"# {t}\n\n{m}" for t, m in a_envoyer) or "Aucun modèle (méthode du 17/12/2026) : pas de notification.",
@@ -1310,9 +1383,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     liste_fb = [cle_range(ln) for ln in fortes] if envoye else None
     liste_bos = [cle_range(ln) for ln in avec_bos] if envoye else None
     liste_methode = [cle_range(ln) for ln in methode] if envoye else None
+    notes_methode = notes_des_modeles(methode) if envoye else None
     (args.sortie / "etat_ranges.json").write_text(
         json.dumps(etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb, liste_bos,
-                                liste_methode),
+                                liste_methode, notes_methode),
                    ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(recentes)} alerte(s) récente(s), {len(nouvelles)} nouvelle(s) ; rapport : "
           f"{args.sortie / 'rapport_ranges.md'}")
