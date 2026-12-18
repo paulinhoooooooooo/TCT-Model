@@ -1247,6 +1247,39 @@ def message_methode(modeles: list[dict], veille: Optional[set] = None, lien: Opt
     return _message_liste(envoyes, veille, lien, "Baisse/hausse de 10 %", pied, max_octets, notes_hier)
 
 
+def messages_methode(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
+                     max_octets: int = 3700, notes_hier: Optional[dict] = None) -> list[tuple[str, str]]:
+    """La notification de la méthode découpée en plusieurs messages (18/12/2026) : tous les modèles à 3/5 ou
+    plus (et ceux dont la note a changé), meilleures notes d'abord, au plus `max_octets` par message (limite
+    de ntfy : 4 096 octets). La légende et le lien du rapport sont à la fin du 1er message. Dans l'ordre de
+    lecture : à envoyer avec ordre_d_envoi."""
+    un = message_methode(modeles, veille, None, 10 ** 9, notes_hier)   # sans limite : toutes les lignes
+    if un is None:
+        return []
+    titre, corps = un
+    if "\n\n" not in corps:                       # aucun modèle à 3/5 ou plus : la légende seule
+        return [(titre, corps + (f"\nRapport complet : {lien}" if lien else ""))]
+    lignes, pied = corps.split("\n\n", 1)
+    lignes = lignes.split("\n")
+    if lien:
+        pied += f"\nRapport complet : {lien}"
+    paquets, courant = [], []
+    for ligne in lignes:
+        limite = max_octets - (len(("\n\n" + pied).encode()) if not paquets else 0)
+        if courant and len("\n".join(courant + [ligne]).encode()) > limite:
+            paquets.append(courant)
+            courant = []
+        courant.append(ligne)
+    paquets.append(courant)
+    n = len(paquets)
+    out = []
+    for k, paquet in enumerate(paquets, 1):
+        t = titre if n == 1 else (titre.replace(" : ", f" ({k}/{n}) : ", 1) if k == 1
+                                  else f"Baisse/hausse de 10 % ({k}/{n})")
+        out.append((t, "\n".join(paquet) + ("\n\n" + pied if k == 1 else "")))
+    return out
+
+
 def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optional[str] = None,
                 max_octets: int = 3700) -> Optional[tuple[str, str]]:
     """Notification de la nuit (10/12/2026) : modèles validés par un BOS."""
@@ -1364,15 +1397,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     # restent dans le rapport ; rien n'est envoyé s'il n'y en a pas.
     fortes = modeles_forte_baisse(modeles)
     avec_bos = modeles_bos(modeles)
-    m_methode = message_methode(methode, set(etat.get("liste_methode") or []), args.lien,
-                                notes_hier=etat.get("notes_methode") or {})
-    a_envoyer = [m_methode] if m_methode else []
+    # Depuis le 18/12/2026 : plusieurs messages si besoin, pour recevoir tous les modèles à 3/5 ou plus
+    a_lire = messages_methode(methode, set(etat.get("liste_methode") or []), args.lien,
+                              notes_hier=etat.get("notes_methode") or {})
     (args.sortie / "notification.md").write_text(
-        "\n\n".join(f"# {t}\n\n{m}" for t, m in a_envoyer) or "Aucun modèle (méthode du 17/12/2026) : pas de notification.",
+        "\n\n".join(f"# {t}\n\n{m}" for t, m in a_lire) or "Aucun modèle (méthode du 17/12/2026) : pas de notification.",
         encoding="utf-8")
     envoye = True
     if args.notifier:
-        for k, (titre, texte) in enumerate(a_envoyer):
+        for k, (titre, texte) in enumerate(ordre_d_envoi(a_lire)):
             if k:
                 time.sleep(5)                      # plusieurs messages : ne pas déclencher le quota de ntfy
             ok = notifier.send(titre, texte, click=args.lien)

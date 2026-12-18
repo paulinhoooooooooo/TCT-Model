@@ -169,6 +169,18 @@ def test_notification_de_la_methode_avec_la_vue():
     assert sr.cote_modele(faite) == "bas"
     assert sr.cote_modele(dict(faite, bas_touche3_en_cours=False)) is None
     assert "· 3e touche faite le 14/12/26 · note 5/5" in sr.message_methode([faite])[1]
+    # plusieurs messages quand tout ne tient pas dans un seul (limite de ntfy)
+    beaucoup = [dict(trois, actif=f"A{k:02d}", debut_impulsion=f"2025-04-{k + 1:02d}") for k in range(30)]
+    msgs = sr.messages_methode(beaucoup, lien="https://exemple", max_octets=1000)
+    assert len(msgs) > 1 and all(len(c.encode()) <= 1000 for _, c in msgs)
+    assert msgs[0][0].startswith(f"Baisse/hausse de 10 % (1/{len(msgs)}) : 30 modèles")
+    assert msgs[1][0] == f"Baisse/hausse de 10 % (2/{len(msgs)})"
+    assert "Rapport complet : https://exemple" in msgs[0][1] and "Rapport complet" not in msgs[1][1]
+    assert sum(c.count("• ") for _, c in msgs) == 30 and "autres dans le rapport" not in msgs[0][1]
+    assert len(sr.messages_methode(beaucoup[:2], lien="https://exemple")) == 1
+    seul = sr.messages_methode(retenus, lien="https://exemple")
+    assert len(seul) == 1 and seul[0][0].endswith("aucun modèle à 3/5 ou plus") and "https://exemple" in seul[0][1]
+    assert sr.messages_methode([]) == []
     assert sr._type(base) == "après une baisse de plus de 10 %"
 
 

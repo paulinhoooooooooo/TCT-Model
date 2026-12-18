@@ -359,3 +359,8 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
 19. **La notification ne garde que les modèles notés au moins 3/5** (`NOTE_MIN_NOTIF`). Les autres ne sont
     envoyés que le jour où leur note change (« note 2/5 (hier 1/5) ») ; les notes de la veille sont gardées
     dans l'état (`notes_methode`). Tous restent dans le rapport.
+20. **La notification est découpée en plusieurs messages** quand tout ne tient pas dans un seul (limite de
+    ntfy : environ 3 700 octets par message), pour recevoir tous les modèles à 3/5 ou plus
+    (`scanner_ranges.messages_methode`). Meilleures notes d'abord ; titres « (1/4) », « (2/4) »… ; légende et
+    lien du rapport à la fin du 1er. Les messages sont envoyés à l'envers pour que le 1er soit en haut du
+    téléphone. Exemple du 18/12/2026 : 115 modèles en 4 messages.
