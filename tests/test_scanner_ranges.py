@@ -405,41 +405,41 @@ def test_bos_recherche_dans_toute_la_cascade_au_nouveau_plus_bas():
     assert mr.CASCADES_BOS["5D"] == ["D", "4h", "3h", "2h", "1h", "45m", "30m", "15m", "5m"]
 
 
-def test_versions_a_et_b_de_la_notification():
+def test_notification_zone_touchee_a_r_r_3_et_approche():
     maintenant = pd.Timestamp("2026-12-19 01:00", tz="UTC")
     base = {"actif": "AOS", "nom": "A. O. Smith", "classe": "action", "ut": "D", "type_range": "baisse",
             "vivant": True, "taille": 0.3, "range_premier": "bas", "range_bas_date": "07/04/26",
             "range_haut_date": "12/05/26", "haut_touches": 1, "bas_touches": 2, "bas_retour_milieu": True,
             "haut_retour_milieu": False, "bas_alerte_ts": maintenant, "haut_alerte_ts": None, "bas_note": 4.5,
-            "debut_impulsion": "2026-04-07", "fin_impulsion": "2026-05-12", "cours": 103.0, "bas_cible_3e": 100.0}
+            "debut_impulsion": "2026-04-07", "fin_impulsion": "2026-05-12", "cours": 103.0, "bas_cible_3e": 100.0,
+            "haut": 120.0, "bas": 100.0}
     loin = dict(base, actif="LOIN", cours=110.0)
     faible = dict(base, actif="FAIB", bas_note=3.5)
+    # zone touchée, BOS 105, stop 102 : R:R = (120 - 105) / (105 - 102) = 5
     zone = dict(base, actif="ZONE", bas_touches=3, bas_retour_milieu=False, bas_touche3_en_cours=True,
-                bas_touche3_date="14/12/26", bas_note=5.0, bas_bos=105.3, bas_bos_casse_le="")
+                bas_touche3_date="14/12/26", bas_note=5.0, bas_bos=105.0, bas_stop=102.0, bas_bos_casse_le="")
+    rr2 = dict(zone, actif="RR2", bas_stop=99.0)                 # (120 - 105) / (105 - 99) = 2,5 : pas envoyé
+    sans_bos = dict(zone, actif="SANS", bas_bos=np.nan)          # pas de BOS, pas de R:R : pas envoyé
     tard = dict(zone, actif="TARD", bas_bos_hors_temps=True)
-    casse = dict(zone, actif="CASS", bas_bos_casse_le="18/12/2026")
-    vieux = dict(zone, actif="VIEU", bas_bos_casse_le="10/12/2026")
-    modeles = [base, loin, faible, zone, tard, casse, vieux]
-    assert sr.distance_a_la_cible(base, "bas") == pytest.approx(0.03)
-    etapes = sr.version_a(modeles, set(), maintenant)
-    assert [[m["actif"] for m in etapes[k]] for k in ("bos", "zone", "approche")] == [["CASS"], ["ZONE"], ["AOS", "LOIN"]]
-    # une cassure n'est annoncée qu'une fois
-    assert sr.version_a(modeles, {sr.cle_range(casse)}, maintenant)["bos"] == []
-    assert [m["actif"] for m in sr.version_b(modeles)] == ["AOS"]
+    casse = dict(zone, actif="CASS", bas_bos_casse_le="18/12/2026")   # BOS cassé : plus envoyé
+    modeles = [base, loin, faible, zone, rr2, sans_bos, tard, casse]
+    assert sr.rr_du_modele(zone, "bas") == pytest.approx(5.0)
+    assert sr.rr_du_modele(rr2, "bas") == pytest.approx(2.5)
+    assert np.isnan(sr.rr_du_modele(sans_bos, "bas"))
+    # distribution : BOS 115, stop 118, objectif le bas 100 : (115 - 100) / (118 - 115) = 5
+    assert sr.rr_du_modele({"haut_bos": 115.0, "haut_stop": 118.0, "haut": 120.0, "bas": 100.0}, "haut") == 5.0
+    etapes = sr.version_a(modeles)
+    assert [[m["actif"] for m in etapes[k]] for k in ("zone", "approche")] == [["ZONE"], ["AOS", "LOIN"]]
     (titre, corps), = sr.messages_version_a(etapes, lien="https://exemple")
-    assert titre == "Version A · 3 étapes : 4 modèles (dont 4 🆕)"
-    assert corps.split("\n")[:3] == ["✅ BOS cassé : 3e touche validée (1)",
-                                     "• 🆕 CASS (A. O. Smith) · bas 07/04/26 → haut 12/05/26 · 3e touche faite le "
-                                     "14/12/26 · BOS cassé le 18/12 · note 5/5",
-                                     "🎯 Zone touchée : attend la cassure du BOS (1)"]
+    assert titre == "Modèles TCT : 3 (dont 3 🆕)"
+    assert corps.split("\n")[:3] == ["🎯 Zone touchée, BOS pas encore cassé, R:R ≥ 3 (1)",
+                                     "• 🆕 ZONE (A. O. Smith) · bas 07/04/26 → haut 12/05/26 · 3e touche faite le "
+                                     "14/12/26 · BOS 105,00 · note 5/5 · R:R 5",
+                                     "👀 Zone bientôt touchée (2)"]
     assert "Rapport complet : https://exemple" in corps
-    (titre, corps), = sr.messages_version_b(sr.version_b(modeles), {sr.cle_range(base)})
-    assert titre == "Version B · à moins de 5 % de la zone : 1 modèle (dont 0 🆕)"
-    assert corps.split("\n")[0] == "• AOS (A. O. Smith) · bas 07/04/26 → haut 12/05/26 · note 4,5/5 · zone 100,00 à 3 %"
-    assert sr.messages_version_b([])[0][0] == "Version B · aucun modèle à moins de 5 % de sa zone"
-    assert sr.messages_version_a({"bos": [], "zone": [], "approche": []})[0][0].endswith("aucun modèle à 4/5 ou plus")
+    assert sr.messages_version_a({"zone": [], "approche": []})[0][0] == "Modèles TCT : aucun à 4/5 ou plus"
     beaucoup = [dict(base, actif=f"A{k:02d}") for k in range(40)]
-    msgs = sr.messages_version_b(beaucoup, max_octets=1000)
+    msgs = sr.messages_version_a(sr.version_a(beaucoup), max_octets=1000)
     assert len(msgs) > 1 and all(len(c.encode()) <= 1000 for _, c in msgs)
     assert sum(c.count("• ") for _, c in msgs) == 40
 

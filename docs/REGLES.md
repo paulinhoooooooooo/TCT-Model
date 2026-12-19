@@ -414,7 +414,7 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     plus bas (la zone de demande) sans casser le BOS, le BOS est recalculé jusqu'à ce nouveau plus bas (règle 29),
     s'il est plus proche (jusqu'au nouveau plus haut pour une distribution). D'abord dans
     l'unité où le BOS a été trouvé, puis sur les bougies D.
-28. **Essai du 19/12/2026 : deux notifications à comparer**, modèles à 4/5 ou plus seulement.
+28. **Essai du 19/12/2026 : deux notifications à comparer** (remplacé le soir même par la règle 34), modèles à 4/5 ou plus seulement.
     - **Version A, 3 étapes.** 👀 en approche : 3e touche pas encore faite. 🎯 zone touchée : la zone
       (liquidité, zone de demande ou bas du range) est touchée et le BOS n'est pas encore cassé ; il doit
       casser avant la fin du temps (2e touche + écart entre la 1re et la 2e touche), sinon le modèle est
@@ -462,3 +462,13 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     15 min de Binance, qui n'a pas de 45 min).
     Exemple APO 5D (0,25 à 117,80) : rien sous le 0,25 en D, 4h, 3h, 2h ni 1h ; en 45 min, BOS 107,86 (15/12),
     cassé le 17/12 (avant : 108,29 en 30 min, cassé le même jour).
+34. **Notification de la nuit : 🎯 à R:R 3 ou plus, et 👀 (19/12/2026, soir)** (`version_a`, `rr_du_modele`).
+    Modèles à 4/5 ou plus seulement.
+    - 🎯 **zone touchée, BOS pas encore cassé** : envoyé seulement si le **R:R est d'au moins 3**. R:R = gain /
+      risque, avec entrée au BOS, stop au point du stop (2e point, ou 3e s'il est plus bas), objectif l'autre côté
+      du range (le haut pour une accumulation). Sans BOS trouvé, pas de R:R : pas envoyé.
+    - 👀 **zone bientôt touchée** (3e touche pas encore faite) : envoyé (pas encore de BOS, donc pas de R:R).
+    - ✅ BOS cassé et version B : plus envoyés.
+    Backtest du 19/12/2026 (117 actifs au hasard sur 535, 2 ans, 244 trades, `backtest_rr.py`) : R:R ≥ 3 : 47 %
+    de réussite, +1,13 R par trade ; R:R ≥ 2 : 43 %, +0,79 R ; entre 2 et 3 seulement : 34 %, +0,13 R. Stop :
+    sous le plus bas des 2e et 3e points (sous le 2e point seul, ou sous le 3e seul, c'est moins bon).
