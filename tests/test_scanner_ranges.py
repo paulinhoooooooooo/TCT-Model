@@ -311,10 +311,11 @@ def _barres_1h(closes):
                          "low": [min(a, b) - 0.2 for a, b in zip(o, closes)], "close": closes})
 
 
-def test_bos_dernier_creux_entre_la_2e_touche_et_la_prise_de_liquidite():
-    # 2e touche à 100,3, montée à 110,2, creux à 105,3, sommet à 108,7, prise de liquidité (cible 101,5), remontée
+def test_bos_sommet_le_plus_bas_apres_le_plus_haut_entre_la_2e_touche_et_le_3e_point():
+    # règle du 19/12/2026 : 2e touche à 100,3, sommet le plus haut 110,2 (t9), creux 105,3, sommet 108,7 (t15),
+    # prise de liquidité (cible 101,5) en t18 : le BOS est le sommet le plus bas après 110,2, soit 108,7
     h1 = _barres_1h([106, 105, 103, 101, 100.5, 102, 104, 106, 108, 110, 109, 107, 105.5, 107, 108.5, 107, 105, 103,
-                     101, 102, 104, 106.5, 108])
+                     101, 102, 104, 106.5, 108, 109, 110])
     t = h1["start"]
 
     def barres(ut, debut, fin):
@@ -324,11 +325,18 @@ def test_bos_dernier_creux_entre_la_2e_touche_et_la_prise_de_liquidite():
 
     bos = mr.niveau_bos(barres, ["D", "1h"], "bas", t[2], t[6], t[16], t.iloc[-1] + pd.Timedelta(hours=1), 101.5)
     assert bos is not None and bos.ut == "1h"
-    assert bos.prix == pytest.approx(105.3) and bos.debut == t[13]
+    assert bos.prix == pytest.approx(108.7) and bos.debut == t[15]     # avant : le dernier creux, 105,3
     assert bos.prise == t[18]                                   # 1re bougie sous 101,5
-    assert bos.casse == t[21]                                   # 1re mèche au-dessus de 105,3
-    # pas encore cassé : la fenêtre s'arrête avant la remontée
-    assert mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t[21], 101.5).casse is None
+    assert bos.casse == t[23]                                   # 1re mèche au-dessus de 108,7
+    # pas encore cassé : la fenêtre s'arrête avant
+    assert mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t[23], 101.5).casse is None
+    # le sommet le plus bas, pas forcément le dernier : 110,2, puis 106,7 (t15), puis 107,7 (t20), prise en t23
+    pb = _barres_1h([106, 105, 103, 101, 100.5, 102, 104, 106, 108, 110, 108, 106, 104, 105, 106.5, 105, 103.5, 104.5,
+                     106, 107.5, 106, 104, 102.5, 101, 102, 104, 106, 107, 108])
+    tp = pb["start"]
+    b2 = mr.niveau_bos(lambda ut, a, b: pb[(pb["start"] >= a) & (pb["start"] < b)], ["1h"], "bas",
+                       tp[2], tp[6], tp[16], tp.iloc[-1] + pd.Timedelta(hours=1), 101.5)
+    assert b2.prix == pytest.approx(106.7) and b2.debut == tp[15] and b2.prise == tp[23] and b2.casse == tp[27]
     # descente droite du sommet à la prise : pas de BOS dans cette unité
     droite = _barres_1h([106, 105, 103, 101, 100.5, 102, 104, 106, 108, 110, 109, 108, 107, 106, 105, 104, 103, 102,
                          101, 102, 104])
@@ -338,8 +346,8 @@ def test_bos_dernier_creux_entre_la_2e_touche_et_la_prise_de_liquidite():
 
 
 def test_bos_suit_le_nouveau_plus_bas_avant_la_cassure():
-    # 19/12/2026 : liquidité prise (t18), petit rebond sans casser 105,3, puis le prix va chercher la zone de
-    # demande plus bas (96,8 en t24) : le BOS devient le dernier creux avant ce nouveau plus bas (100,8 en t19)
+    # 19/12/2026 : liquidité prise (t18), petit rebond sans casser 108,7, puis le prix va chercher la zone de
+    # demande plus bas (96,8 en t24) : le BOS devient le sommet le plus bas jusqu'à ce nouveau plus bas (103,7 en t21)
     h1 = _barres_1h([106, 105, 103, 101, 100.5, 102, 104, 106, 108, 110, 109, 107, 105.5, 107, 108.5, 107, 105, 103,
                      101, 102, 103.5, 102, 100, 98, 97, 99, 101.5, 104, 106])
     t = h1["start"]
@@ -348,12 +356,12 @@ def test_bos_suit_le_nouveau_plus_bas_avant_la_cassure():
         return h1[(h1["start"] >= debut) & (h1["start"] < fin)] if ut == "1h" else pd.DataFrame(columns=h1.columns)
 
     bos = mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t.iloc[-1] + pd.Timedelta(hours=1), 101.5)
-    assert bos.prix == pytest.approx(100.8) and bos.debut == t[19]
+    assert bos.prix == pytest.approx(103.7) and bos.debut == t[21]
     assert bos.prise == t[24] and bos.extreme == pytest.approx(96.8)
-    assert bos.casse == t[26]                                   # avant : 105,3, cassé seulement en t28
+    assert bos.casse == t[27]                                   # avant : 108,7, jamais cassé ici
     # pas encore cassé : la fenêtre s'arrête au nouveau plus bas
     pas_encore = mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t[25], 101.5)
-    assert pas_encore.casse is None and pas_encore.prix == pytest.approx(100.8)
+    assert pas_encore.casse is None and pas_encore.prix == pytest.approx(103.7)
     assert pas_encore.vu_jusqu_a == t[25]
 
 

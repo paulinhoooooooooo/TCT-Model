@@ -640,7 +640,7 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
     if bos is None or bos.casse is not None:
         return bos
     # après les bougies regardées dans l'unité du BOS : bougies D. Si le prix va plus bas sans casser le BOS, le
-    # BOS suit le nouveau plus bas (dernier creux D avant lui, s'il est plus proche ; 19/12/2026)
+    # BOS suit le nouveau plus bas (recalculé en D jusqu'à lui, s'il est plus proche ; 19/12/2026)
     jour = actif.serie("D").reset_index(drop=True)
     depart = bos.vu_jusqu_a if bos.vu_jusqu_a is not None else df.at[c, "end"]
     suite = np.flatnonzero((jour["start"] >= depart).to_numpy())
@@ -741,7 +741,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_note"] = note_sur_5(chance, e, a, gain) if attend else np.nan
         # 3e touche faite à l'heure : le modèle reste affiché (18/12/2026). La touche est datée au point le plus
         # bas (ou le plus haut) qui suit, jusqu'au retour au 0,5 ou jusqu'à la cassure du BOS, qui fixe ce point
-        # (règle 16 ; AXON 3D). BOS = dernier creux (sommet) entre la 2e touche et la prise de liquidité ; cassé
+        # (règle 16 ; AXON 3D). BOS = sommet le plus bas après le plus haut, entre la 2e touche et le 3e point (19/12) ; cassé
         # par une mèche. Avant la cassure : caché si le 3e point est plus bas que le 2e et le cours à plus de 15 %
         # au-dessus. Après la cassure (ou sans BOS trouvé) : caché si le cours est à plus de 15 % du point du
         # stop (le 2e point, ou le 3e s'il est plus bas). Le 0,25 ne sert plus qu'à la liquidité.

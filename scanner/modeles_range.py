@@ -128,11 +128,11 @@ class Liquidite:
 
 @dataclass
 class Bos:
-    """BOS d'une 3e touche (18/12/2026) : dernier creux (accumulation) ou dernier sommet (distribution) du Zig
-    Zag entre la 2e touche et la prise de liquidité."""
+    """BOS d'une 3e touche (19/12/2026) : entre la 2e touche et le 3e point, le sommet le plus bas après le sommet le
+    plus haut (accumulation) ; le creux le plus haut après le creux le plus bas (distribution)."""
     ut: str
     prix: float
-    debut: pd.Timestamp   # bougie du creux (ou du sommet)
+    debut: pd.Timestamp   # bougie du sommet (ou du creux)
     prise: pd.Timestamp   # bougie (dans l'unité `ut`) où la cible de la 3e touche est atteinte
     casse: Optional[pd.Timestamp] = None   # 1re bougie dont la mèche casse le BOS après la prise
     vu_jusqu_a: Optional[pd.Timestamp] = None   # fin de la dernière bougie regardée dans l'unité `ut`
@@ -749,24 +749,28 @@ def niveau_liquidite(barres: SourceBarres, cascade: list[str], cote: str, debut:
 
 
 def bos_dans_la_jambe(piv: list, d: int, k2: int, kp: int, cote: str):
-    """Dernier creux (accumulation) ou dernier sommet (distribution) entre la 2e touche (barre k2) et la prise
-    (barre kp), après le point le plus haut (ou le plus bas) de cette jambe ; parmi les pivots `piv` d'un Zig Zag
-    calculé à partir de la barre d, confirmés au plus tard à kp. None si la jambe n'en a pas."""
+    """BOS d'une 3e touche (règle du 19/12/2026) : entre la 2e touche (barre k2) et le 3e point (barre kp), on prend
+    le sommet le plus haut ; puis, entre ce sommet et le 3e point, le sommet le plus bas : c'est le BOS (accumulation).
+    Pour une distribution : le creux le plus bas, puis le creux le plus haut après lui. Parmi les pivots `piv` d'un
+    Zig Zag calculé à partir de la barre d, confirmés au plus tard à kp ; à prix égal, le plus récent. None s'il n'y
+    a pas de sommet après le plus haut (descente droite : on descend d'unité de temps)."""
     oppose = "haut" if cote == "bas" else "bas"
-    entre = [p for p in piv if k2 < p.barre + d < kp and p.confirme + d <= kp]
-    sommets = [p for p in entre if p.type == oppose]
+    sommets = [p for p in piv if k2 < p.barre + d < kp and p.confirme + d <= kp and p.type == oppose]
     if not sommets:
         return None
-    top = (max if cote == "bas" else min)(sommets, key=lambda p: p.prix)
-    apres = [p for p in entre if p.type == cote and p.barre > top.barre]
-    return apres[-1] if apres else None
+    bas = cote == "bas"
+    top = max(sommets, key=lambda p: (p.prix if bas else -p.prix, -p.barre))
+    apres = [p for p in sommets if p.barre > top.barre]
+    if not apres:
+        return None
+    return min(apres, key=lambda p: (p.prix if bas else -p.prix, -p.barre))
 
 
 def suivre_le_bos(hi, lo, cl, op, k2: int, kp: int, kb: int, prix: float, cote: str, ext: float,
                   depart: int, contexte: int = 30) -> tuple:
     """Suit le BOS à partir de la barre `depart` : cassé dès qu'une mèche le dépasse. Si le prix va plus bas (plus
     haut pour une distribution) sans le casser, il va chercher la zone suivante (la zone de demande après la
-    liquidité) : le BOS devient le dernier creux avant ce nouveau plus bas, s'il est plus proche (19/12/2026). Pour
+    liquidité) : le BOS est recalculé jusqu'à ce nouveau plus bas (bos_dans_la_jambe), s'il est plus proche. Pour
     la bougie du nouveau plus bas, c'est sa clôture qui compte (on ne sait pas si sa mèche vient avant ou après).
     Renvoie (barre de la cassure ou None, barre de la prise, barre du BOS, prix du BOS, point extrême)."""
     bas = cote == "bas"
@@ -792,8 +796,9 @@ def niveau_bos(barres: SourceBarres, cascade: list[str], cote: str, debut2: pd.T
                debut3: pd.Timestamp, fin3: pd.Timestamp, cible: float, contexte: int = 30) -> Optional[Bos]:
     """BOS d'une 3e touche (18/12/2026). Sur la jambe du Zig Zag entre la 2e touche (bougie [debut2, fin2) de la vue)
     et la prise de liquidité (1re bougie de [debut3, fin3) qui atteint `cible`, la cible de la 3e touche) : le
-    dernier creux (accumulation) ou le dernier sommet (distribution) avant la prise, situé après le point le plus
-    haut (ou le plus bas) de cette jambe. Comme pour la liquidité : rien dans une unité de temps, on descend.
+    sommet le plus haut de cette jambe, puis le sommet le plus bas entre lui et la prise (accumulation ; l'inverse
+    avec les creux pour une distribution ; règle du 19/12/2026, avant : le dernier creux). Comme pour la
+    liquidité : rien dans une unité de temps, on descend.
 
     Le BOS est cassé dès qu'une mèche le dépasse après la prise (pour la bougie de la prise elle-même : sa
     clôture, on ne sait pas si sa mèche vient avant ou après) ; `casse` regarde jusqu'à `fin3`. Si le prix va

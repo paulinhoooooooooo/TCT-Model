@@ -395,7 +395,8 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
 
 26. **BOS de la 3e touche** (`modeles_range.niveau_bos`). Entre la 2e touche et la prise de liquidité (1re
     bougie qui atteint la cible de la 3e touche), le BOS est le **dernier creux** du Zig Zag avant la prise
-    (dernier sommet pour une distribution), après le point le plus haut de cette jambe. Comme pour la
+    (dernier sommet pour une distribution), après le point le plus haut de cette jambe. **Remplacé le 19/12/2026
+    (règle 29)** : c'est maintenant le sommet le plus bas après le sommet le plus haut. Comme pour la
     liquidité : rien dans la vue, on descend (W, D, 4h, 1h, 30 min, 15 min, 5 min). Il n'est pas limité au 0,25.
     - **Cassé dès qu'une mèche le dépasse** après la prise (pour la bougie de la prise : sa clôture). La
       cassure fixe le 3e point (le plus bas entre la touche et la cassure).
@@ -410,8 +411,8 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     (186,50) : BOS cassé. Stop sous le 2e point (136,88) : au-delà de 157,41 il est trop loin ; cours 192,02 :
     caché.
 27. **Le BOS suit le nouveau plus bas (19/12/2026).** Si la liquidité est prise et que le prix va chercher
-    plus bas (la zone de demande) sans casser le BOS, le BOS devient le dernier creux avant ce nouveau plus bas,
-    s'il est plus proche (le dernier sommet avant le nouveau plus haut pour une distribution). D'abord dans
+    plus bas (la zone de demande) sans casser le BOS, le BOS est recalculé jusqu'à ce nouveau plus bas (règle 29),
+    s'il est plus proche (jusqu'au nouveau plus haut pour une distribution). D'abord dans
     l'unité où le BOS a été trouvé, puis sur les bougies D.
 28. **Essai du 19/12/2026 : deux notifications à comparer**, modèles à 4/5 ou plus seulement.
     - **Version A, 3 étapes.** 👀 en approche : 3e touche pas encore faite. 🎯 zone touchée : la zone
@@ -422,3 +423,11 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     - **Version B, prévenir avant la zone.** Seulement les modèles qui attendent leur 3e touche et dont le
       cours est à moins de 5 % de la cible (la 1re zone que le prix rencontre : la liquidité, sinon la zone
       de demande, sinon le bas du range). Une fois la zone touchée, le modèle n'est plus envoyé.
+29. **BOS qui déclenche l'achat (19/12/2026)** (`modeles_range.bos_dans_la_jambe`). Entre la 2e touche et le
+    3e point (la prise de liquidité, puis le nouveau plus bas s'il y en a un), on prend le **sommet le plus
+    haut** du Zig Zag ; puis, entre ce sommet et le 3e point, le **sommet le plus bas** : c'est le BOS (avant : le
+    dernier creux). Distribution : le creux le plus bas, puis le creux le plus haut après lui. Pas de sommet
+    après le plus haut dans la vue : on descend d'unité de temps (W, D, 4h, 1h…). Cassé dès qu'une mèche le
+    dépasse, comme avant.
+    Exemple DHI (range W) : 2e touche 129,95 (14/10), 3e point 128,79 (17/12). Sommet le plus haut 161,10
+    (05/11). En W, aucun sommet après ; en D, un seul : 158,58 (25/11) = BOS (avant : creux 140,50 du 19/11).
