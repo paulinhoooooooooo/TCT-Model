@@ -437,3 +437,6 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     Exemple DHI (range W 129,96 → 169,70, 0,25 à 139,90) : 2e touche 129,95 (14/10), sommet le plus haut 161,10
     (05/11). À la prise de liquidité (15/12) : rien sous 139,90 en W, D, 4h, 3h ni 2h ; en 1h, 137,34. Nouveau
     plus bas le 17/12 (128,79) : en 2h, sommet 133,76 (16/12) = BOS (avant : creux 140,50 du 19/11).
+30. **Vue M : modèle retiré (19/12/2026).** Si le range est encore visible en vue M (la vue la plus haute où son
+    trait du Zig Zag existe est le mensuel), il est trop long : il n'est ni dans les notifications ni dans la
+    liste des modèles du rapport (il reste dans ranges.csv). Exemple : SYK (vue M) n'est plus envoyé.

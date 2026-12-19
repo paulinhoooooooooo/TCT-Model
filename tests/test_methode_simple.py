@@ -168,7 +168,8 @@ def test_notification_de_la_methode_avec_la_vue():
             "haut_retour_milieu": False, "bas_alerte_ts": MAINTENANT, "haut_alerte_ts": None, "bas_note": 2.0,
             "debut_impulsion": "2025-04-07", "fin_impulsion": "2025-05-12"}
     vieux = dict(base, actif="SLB", nom="Schlumberger", ut="D", type_range="jambe")
-    retenus = sr.modeles_methode(sr.modeles_en_cours([base, vieux]))
+    mensuel = dict(base, actif="SYK", nom="Stryker Corporation", ut="M")   # 19/12/2026 : vue M trop longue
+    retenus = sr.modeles_methode(sr.modeles_en_cours([base, vieux, mensuel]))
     assert [m["actif"] for m in retenus] == ["AOS"]
     # 18/12/2026 : seulement les notes d'au moins 4/5, ou les notes qui ont changé depuis la veille
     titre, corps = sr.message_methode(retenus)

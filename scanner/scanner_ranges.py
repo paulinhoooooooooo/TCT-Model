@@ -1308,9 +1308,12 @@ def message_forte_baisse(fortes: list[dict], veille: Optional[set] = None, lien:
     return _message_liste(fortes, veille, lien, "Après forte baisse", pied, max_octets)
 
 
+VUE_TROP_LONGUE = "M"   # 19/12/2026 : un range encore visible en vue M est trop long, il n'est pas affiché
+
+
 def modeles_methode(modeles: list[dict]) -> list[dict]:
-    """Modèles en cours de la méthode du 17/12/2026 (sans BOS), toutes vues."""
-    return [ln for ln in modeles if ln.get("type_range") in ms.TYPES.values()]
+    """Modèles en cours de la méthode du 17/12/2026 (sans BOS), toutes vues sauf M (trop long, 19/12/2026)."""
+    return [ln for ln in modeles if ln.get("type_range") in ms.TYPES.values() and ln.get("ut") != VUE_TROP_LONGUE]
 
 
 NOTE_MIN_NOTIF = 4.0   # notification : note d'au moins 4/5 (3/5 le 18/12/2026), ou note qui a changé depuis hier
