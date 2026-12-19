@@ -537,14 +537,22 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     barre_extreme = {k: rng.cote_extreme(k).barre for k in COTES}   # bougie du haut / du bas actuel
     a_recalculer = {k: False for k in COTES}
 
+    def point_de_la_touche(k: str, debut: int, fin: int) -> int:
+        """Bougie la plus haute (côté haut) ou la plus basse (côté bas) de debut à fin ; la 1re si égalité."""
+        seg = h[debut:fin + 1] if k == "haut" else l[debut:fin + 1]
+        return debut + int(np.argmax(seg) if k == "haut" else np.argmin(seg))
+
     def armer(k: str, i: int) -> None:
         """Retour au milieu du côté k à la bougie i : la touche suivante pourra compter."""
         s = cotes[k]
         s.arme = True
         ev.append({"type": "retour_milieu", "barre": i, "cote": k, "n": s.touches})
-        if a_recalculer[k] and recalcul is not None:
-            # l'extrême s'est décalé : zone et liquidité du nouveau haut (ou bas)
-            s.seuil = recalcul(k, barre_extreme[k], i, haut, bas)
+        if recalcul is not None and (a_recalculer[k] or s.touches == TOUCHES_ALERTE):
+            # Zone et liquidité de la 2e touche (19/12/2026) : ce sont elles que vise la 3e touche, plus celles
+            # de la 1re. Bougie du point extrême de la 2e touche (le nouveau haut ou bas si le côté s'est
+            # décalé), jambe jusqu'à ce retour au milieu.
+            j = barre_extreme[k] if a_recalculer[k] else point_de_la_touche(k, s.barres_touches[-1], i)
+            s.seuil = recalcul(k, j, i, haut, bas)
             a_recalculer[k] = False
             ev.append({"type": "seuil_recalcule", "barre": i, "cote": k})
         if s.touches == TOUCHES_ALERTE and s.alerte is None:
@@ -898,7 +906,8 @@ def seuil_cote(df: pd.DataFrame, ut: str, barres: SourceBarres, cote: str, barre
 
 def seuils_du_range(rng: RangeTCT, df: pd.DataFrame, ut: str, barres: SourceBarres,
                     meche_min: float = MECHE_MIN) -> dict:
-    """{"haut": Seuil, "bas": Seuil} : zone et liquidité de la 1re touche de chaque côté."""
+    """{"haut": Seuil, "bas": Seuil} : zone et liquidité de la 1re touche de chaque côté (remplacées par celles
+    de la 2e touche à son retour au milieu, voir `_vie`)."""
     out = {}
     for cote in COTES:
         barre_touche, barre_milieu = rng.jambe(cote)

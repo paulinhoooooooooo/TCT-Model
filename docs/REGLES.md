@@ -448,3 +448,11 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     une zone qui dépassait le 0,25 était simplement ignorée, sans descendre.
     Exemple PHM W (0,25 à 115,05) : FVG en W, zone 106,91 – 115,10, qui dépasse le 0,25 de 5 centimes ; en D,
     zone 106,91 – 109,74 (14/10) : c'est elle qui compte.
+32. **Zone et liquidité de la 2e touche (19/12/2026)** (`modeles_range._vie`). La 3e touche vise la zone et la
+    liquidité de la **2e touche**, plus celles de la 1re. Au retour au 0,5 qui suit la 2e touche, elles sont
+    recalculées : bougie 1 = la plus basse (ou la plus haute) de la 2e touche, jusqu'à ce retour ; liquidité =
+    1er creux (ou sommet) intermédiaire de la jambe 2e touche → retour au 0,5. Mêmes règles qu'avant (FVG,
+    cascade, sous le 0,25). Avant : seulement si la 2e touche décalait le bas (ou le haut) du range.
+    Exemple ARES 3D (range 121,00 – 140,34, 0,25 à 125,84) : 2e touche le 16/12 (119,34). Zone de la 1re touche
+    121,00 – 123,97 (20/11), traversée par la 2e ; zone de la 2e : 119,34 – 122,43 (D, 16/12, FVG avec le
+    18/12) ; liquidité : 125,30 (1h, 17/12). Cible de la 3e touche : 125,30 (avant : 123,97).

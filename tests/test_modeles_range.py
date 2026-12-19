@@ -329,6 +329,26 @@ def test_zone_et_liquidite_recalculees_sur_le_nouveau_haut():
     assert rng.cotes["bas"].seuil.liquidite is None                # le bas n'a pas bougé
 
 
+def test_zone_et_liquidite_de_la_2e_touche_meme_sans_decalage():
+    # règle du 19/12/2026 (ARES 3D) : la 3e touche vise la zone et la liquidité de la 2e touche, pas de la 1re
+    touche2 = [111, 113, 115, 117, 119, 120]                      # 2e touche au même prix que le haut (120,2)
+    df = barres(BAISSE + HAUSSE + REPLI + touche2 + RETOUR)
+    appels = []
+    nouveau = mr.Seuil(liquidite=mr.Liquidite("1h", 119.0, df.start.iloc[0]))
+
+    def recalcul(cote, barre_extreme, barre_milieu, haut, bas):
+        appels.append((cote, barre_extreme, barre_milieu, haut, bas))
+        return nouveau
+
+    rng = mr.detecter_ranges(df, seuils=lambda r: {"haut": mr.Seuil(), "bas": mr.Seuil()},
+                             mouvement_min=None, recalcul=recalcul)[-1]
+    i_touche2 = len(BAISSE + HAUSSE + REPLI + touche2) - 1
+    assert rng.cotes["haut"].touches == 2 and rng.haut == pytest.approx(120.2)   # pas de décalage
+    assert appels == [("haut", i_touche2, len(df) - 1, pytest.approx(120.2), pytest.approx(99.8))]
+    assert rng.cotes["haut"].seuil is nouveau
+    assert rng.cotes["bas"].seuil.liquidite is None                # le bas n'a qu'une touche
+
+
 def test_dans_une_tendance_il_faut_un_nouveau_gros_mouvement():
     # baisse puis hausse énorme -> 1er range -> poussée qui le tue -> nouveau sommet et nouveau range :
     # le 2e ne compte pas, car depuis la mort du 1er la poussée n'est pas un gros mouvement
