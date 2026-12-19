@@ -1,0 +1,269 @@
+# -*- coding: utf-8 -*-
+"""
+backtest_rr.py — Essai sur l'historique : réussite des trades selon leur R:R (19/12/2026)
+=========================================================================================
+
+Question : faut-il garder les modèles 🎯 (zone touchée, BOS pas encore cassé) à partir d'un R:R de 2 ou de 3 ?
+
+Pour chaque range de la méthode (vues D à W, comme le rapport) des ~2 dernières années, avec les règles du
+scanner (zone et liquidité de la 2e touche, BOS sous le 0,25 de la vue du range au 5 min), on garde les trades
+que la version A aurait montrés : 3e touche à l'heure, note d'au moins 4/5, BOS cassé avant la fin du temps
+(2e touche + écart 1re → 2e), stop à moins de 15 % de l'entrée. Accumulations pour les actions,
+accumulations et distributions pour les cryptos.
+
+  - entrée : le BOS (ou l'ouverture de la bougie D de la cassure si elle s'ouvre déjà au-delà) ;
+  - stop : sous le 3e point (ou le 2e s'il est plus bas) ;
+  - objectif : l'autre côté du range (le haut d'origine pour une accumulation) ;
+  - R:R = (objectif − BOS) / (BOS − stop).
+
+Suite sur les bougies D : objectif atteint (gagné) ou stop touché (perdu) en premier ; une bougie qui fait les
+deux compte comme perdue ; le jour de la cassure, seul l'objectif compte. Sans frais.
+
+Les actifs sont pris au hasard (graine fixe) jusqu'à la fin du temps donné (--minutes).
+
+Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/comparaison --minutes 130
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import random
+import sys
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+import scanner_ranges as sr
+
+ANNEES = 2
+TRANCHES = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, np.inf)]
+
+
+def _jours_locaux(df: pd.DataFrame, crypto: bool) -> pd.Series:
+    return pd.to_datetime(df["start"]).dt.tz_convert("UTC" if crypto else sr.NY).dt.normalize().dt.tz_localize(None)
+
+
+def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dict], dict]:
+    """Trades d'une ligne du rapport (un range), et les raisons des rejets."""
+    out, rejets = [], {}
+    ut = ln["ut"]
+    if ut == sr.VUE_TROP_LONGUE:
+        return out, rejets
+    if ut not in cache:
+        df = actif.serie(ut)
+        cache[ut] = (df, {sr._quand(df, i, ut, actif.crypto): i for i in range(len(df))}, _jours_locaux(df, actif.crypto))
+    df, etiquettes, jours_vue = cache[ut]
+    if "_jour" not in cache:
+        d = actif.serie("D")
+        cache["_jour"] = (d, _jours_locaux(d, actif.crypto))
+    d, jours_d = cache["_jour"]
+    for cote in (("bas", "haut") if actif.crypto else ("bas",)):
+        if ln[f"{cote}_touches"] < 3 or not ln.get(f"{cote}_bos_casse_le"):
+            continue
+
+        def rejet(r):
+            rejets[r] = rejets.get(r, 0) + 1
+
+        e, attente = ln[f"{cote}_ecart_touches_12"], ln[f"{cote}_attente_3e"]
+        b3 = etiquettes.get(ln[f"{cote}_touche3_date"])
+        if any(pd.isna(x) for x in (e, attente)) or b3 is None:
+            rejet("touches introuvables")
+            continue
+        b2 = len(df) - 1 - int(attente)
+        casse = pd.to_datetime(ln[f"{cote}_bos_casse_le"], format="%d/%m/%Y")
+        jb = int(np.searchsorted(jours_vue.values, np.datetime64(casse), side="right")) - 1
+        if b3 - b2 > e:
+            rejet("3e touche en retard")
+            continue
+        if jb - b2 > e:
+            rejet("BOS cassé après la fin du temps")
+            continue
+        note = sr.note_touche_faite(e, b3 - b2, ln[f"{cote}_gain"])
+        if not note >= sr.NOTE_MIN_ESSAI:
+            rejet("note sous 4/5")
+            continue
+        bos = float(ln[f"{cote}_bos"])
+        cible = float(ln["range_haut_prix"] if cote == "bas" else ln["range_bas_prix"])
+        long = cote == "bas"
+        k0 = int(np.searchsorted(jours_d.values, np.datetime64(casse), side="left"))
+        if k0 >= len(d) or jours_d.iloc[k0] != casse:
+            rejet("jour de la cassure introuvable")
+            continue
+        o, h, l = (d[x].to_numpy(float) for x in ("open", "high", "low"))
+        # Stop : sous le 2e point, ou sous le 3e s'il est plus bas. Le 3e point = le plus bas (en D) depuis le début
+        # de la bougie de la 3e touche jusqu'à la cassure (le jour de la cassure seulement si elle s'ouvre sous le
+        # BOS : le plus bas vient alors avant la cassure). Sur la vue (3D, 5D, W), sa bougie peut finir après.
+        k3 = int(np.searchsorted(jours_d.values, np.datetime64(jours_vue.iloc[b3]), side="left"))
+        fin3 = k0 + 1 if (o[k0] < bos if long else o[k0] > bos) else k0
+        p2 = float(ln[f"{cote}_touche2_prix"])
+        if k3 < fin3:
+            p3 = float(l[k3:fin3].min() if long else h[k3:fin3].max())
+            stop = min(p2, p3) if long else max(p2, p3)
+        else:
+            stop = float(ln[f"{cote}_stop"])
+        if (long and not stop < bos < cible) or (not long and not cible < bos < stop):
+            rejet("niveaux incohérents")
+            continue
+        if (bos / stop - 1 if long else stop / bos - 1) > sr.SL_MAX:
+            rejet("stop à plus de 15 %")
+            continue
+        entree = max(bos, o[k0]) if long else min(bos, o[k0])
+        rr = (cible - bos) / (bos - stop) if long else (bos - cible) / (stop - bos)
+        rr_reel = (cible - entree) / (entree - stop) if long else (entree - cible) / (stop - entree)
+        issue, fin = "en cours", None
+        if (long and h[k0] >= cible) or (not long and l[k0] <= cible):
+            issue, fin = "gagné", k0
+        else:
+            for k in range(k0 + 1, len(d)):
+                touche_stop = l[k] < stop if long else h[k] > stop
+                touche_cible = h[k] >= cible if long else l[k] <= cible
+                if touche_stop:
+                    issue, fin = "perdu", k
+                    break
+                if touche_cible:
+                    issue, fin = "gagné", k
+                    break
+        out.append({
+            "actif": ln["actif"], "classe": ln["classe"], "ut": ut, "cote": cote, "range": sr._range_txt(ln),
+            "bos": bos, "bos_ut": ln[f"{cote}_bos_ut"], "casse": casse.date().isoformat(), "stop": stop,
+            "cible": cible, "entree": entree, "rr": rr, "rr_reel": rr_reel, "note": note,
+            "risque": abs(bos / stop - 1), "issue": issue,
+            "jours": (fin - k0) if fin is not None else np.nan,
+            "r": (rr if issue == "gagné" else -1.0 if issue == "perdu" else np.nan),
+            "r_reel": (rr_reel if issue == "gagné" else -1.0 if issue == "perdu" else np.nan),
+        })
+    return out, rejets
+
+
+def analyser(actif: sr.Actif, limite: pd.Timestamp) -> tuple[list[dict], dict, Optional[str]]:
+    actif.http = sr.http_binance() if actif.crypto else sr.http_du_fil()
+    trades, rejets = [], {}
+    try:
+        cache: dict = {}
+        for ln in sr.ranges_de_la_methode(actif, limite):
+            t, r = trades_de_la_ligne(actif, ln, cache)
+            trades += t
+            for k, v in r.items():
+                rejets[k] = rejets.get(k, 0) + v
+        return trades, rejets, None
+    except Exception:  # noqa: BLE001 — un actif en échec ne doit pas arrêter l'essai
+        return trades, rejets, traceback.format_exc()
+    finally:
+        actif._cinq.clear()
+
+
+def _ligne(nom: str, t: pd.DataFrame) -> str:
+    fini = t[t.issue != "en cours"]
+    if fini.empty:
+        return f"| {nom} | {len(t)} | 0 | – | – | – | – |"
+    g = (fini.issue == "gagné").mean()
+    return (f"| {nom} | {len(t)} | {len(fini)} | {g:.0%} | {fini.r.mean():+.2f} R | {fini.r_reel.mean():+.2f} R "
+            f"| {fini.r.sum():+.1f} R |")
+
+
+def resume(trades: pd.DataFrame, infos: dict) -> str:
+    entete = ("| Trades | Nombre | Terminés | Réussite | Moyenne par trade | Moyenne (entrée réelle) | Total |\n"
+              "|---|---|---|---|---|---|---|")
+    lignes = [f"# Backtest R:R ({infos['date']})", "",
+              f"{infos['actifs']} actifs analysés sur {infos['univers']} (au hasard), {ANNEES} ans d'historique, "
+              f"{infos['minutes']:.0f} min. {len(trades)} trades (doublons retirés : même actif, même BOS, même stop, "
+              f"même objectif). Échecs : {infos['echecs']}.", "",
+              "## Par seuil de R:R (ce que le filtre garderait)", "", entete]
+    lignes.append(_ligne("tous", trades))
+    for s in (1, 1.5, 2, 2.5, 3, 4):
+        lignes.append(_ligne(f"R:R ≥ {s:g}", trades[trades.rr >= s]))
+    lignes += ["", "## Par tranche de R:R", "", entete]
+    for a, b in TRANCHES:
+        nom = f"{a:g} à {b:g}" if np.isfinite(b) else f"{a:g} et plus"
+        lignes.append(_ligne(nom, trades[(trades.rr >= a) & (trades.rr < b)]))
+    lignes += ["", "## Actions / cryptos", "", entete]
+    for c in ("action", "crypto"):
+        for s in (2, 3):
+            lignes.append(_ligne(f"{c}s, R:R ≥ {s}", trades[(trades.classe == c) & (trades.rr >= s)]))
+    fini = trades[trades.issue != "en cours"]
+    if not fini.empty:
+        lignes += ["", f"Durée médiane jusqu'à l'issue : {fini.jours.median():.0f} jours D ; "
+                       f"R:R médian {trades.rr.median():.2f} ; risque médian {trades.risque.median():.1%}."]
+    lignes += ["", "Trades rejetés (pas montrés par la version A) : "
+               + ", ".join(f"{k} {v}" for k, v in sorted(infos["rejets"].items(), key=lambda x: -x[1]))]
+    lignes += ["", "Réussite = objectif (l'autre côté du range) atteint avant le stop. Moyenne en R : gagné = +R:R, "
+               "perdu = −1. « Entrée réelle » : à l'ouverture si la bougie de la cassure s'ouvre au-delà du BOS."]
+    return "\n".join(lignes)
+
+
+def ecrire(sortie: str, trades: list[dict], infos: dict) -> None:
+    t = pd.DataFrame(trades)
+    if not t.empty:
+        t = t.drop_duplicates(subset=["actif", "cote", "bos", "stop", "cible", "casse"]).reset_index(drop=True)
+    t.to_csv(os.path.join(sortie, "trades_rr.csv"), index=False)
+    texte = resume(t, infos) if not t.empty else "# Backtest R:R : aucun trade"
+    open(os.path.join(sortie, "resume.md"), "w").write(texte + "\n")
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    p.add_argument("--sortie", default="outputs/comparaison")
+    p.add_argument("--minutes", type=float, default=130, help="temps donné à l'analyse (on ne lance plus d'actif après)")
+    p.add_argument("--symboles", help="liste séparée par des virgules ; défaut : tout l'univers")
+    p.add_argument("--graine", type=int, default=19122026)
+    args = p.parse_args(argv)
+    os.makedirs(args.sortie, exist_ok=True)
+    debut = time.monotonic()
+    maintenant = pd.Timestamp.now(tz="UTC").floor("min")
+    limite = maintenant - pd.Timedelta(days=365 * ANNEES)
+    if args.symboles:
+        demandes = [s.strip().upper() for s in args.symboles.split(",") if s.strip()]
+        actions, cryptos = [s for s in demandes if "/" not in s], [s for s in demandes if "/" in s]
+    else:
+        actions = sr.univers_actions()
+        actions += [s for s in sr.univers_europe_us() if s not in actions]
+        cryptos = sr.univers_crypto()
+    actifs = sr.charger_actifs(actions, cryptos, maintenant)
+    random.Random(args.graine).shuffle(actifs)
+    print(f"{len(actifs)} actifs chargés ({time.monotonic() - debut:.0f} s)", flush=True)
+    trades: list[dict] = []
+    rejets: dict = {}
+    echecs: list[str] = []
+    faits = 0
+    file = iter(actifs)
+    with ThreadPoolExecutor(sr.TRAVAILLEURS) as ex:
+        en_cours = {}
+        for a in file:
+            en_cours[ex.submit(analyser, a, limite)] = a
+            if len(en_cours) >= sr.TRAVAILLEURS * 2:
+                break
+        while en_cours:
+            finis, _ = wait(en_cours, return_when=FIRST_COMPLETED)
+            for f in finis:
+                a = en_cours.pop(f)
+                t, r, err = f.result()
+                trades += t
+                for k, v in r.items():
+                    rejets[k] = rejets.get(k, 0) + v
+                faits += 1
+                if err:
+                    echecs.append(a.symbole)
+                    print(f"{a.symbole} : échec\n{err}", file=sys.stderr)
+                if faits % 25 == 0:
+                    print(f"{faits} actifs, {len(trades)} trades ({time.monotonic() - debut:.0f} s)", flush=True)
+                    ecrire(args.sortie, trades, {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits,
+                                                 "univers": len(actifs), "minutes": (time.monotonic() - debut) / 60,
+                                                 "echecs": len(echecs), "rejets": rejets})
+                if time.monotonic() - debut < args.minutes * 60:
+                    nxt = next(file, None)
+                    if nxt is not None:
+                        en_cours[ex.submit(analyser, nxt, limite)] = nxt
+    infos = {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits, "univers": len(actifs),
+             "minutes": (time.monotonic() - debut) / 60, "echecs": len(echecs), "rejets": rejets}
+    ecrire(args.sortie, trades, infos)
+    print(open(os.path.join(args.sortie, "resume.md")).read())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
