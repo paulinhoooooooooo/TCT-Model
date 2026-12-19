@@ -19,6 +19,9 @@ accumulations et distributions pour les cryptos.
 Suite sur les bougies D : objectif atteint (gagné) ou stop touché (perdu) en premier ; une bougie qui fait les
 deux compte comme perdue ; le jour de la cassure, seul l'objectif compte. Sans frais.
 
+Où mettre le stop (essai du 19/12/2026) : les mêmes trades sont aussi suivis avec le stop sous le 2e point, puis
+sous le 3e point (au lieu du plus bas des deux).
+
 Les actifs sont pris au hasard (graine fixe) jusqu'à la fin du temps donné (--minutes).
 
 Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/comparaison --minutes 130
@@ -46,6 +49,19 @@ TRANCHES = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, np.inf)]
 
 def _jours_locaux(df: pd.DataFrame, crypto: bool) -> pd.Series:
     return pd.to_datetime(df["start"]).dt.tz_convert("UTC" if crypto else sr.NY).dt.normalize().dt.tz_localize(None)
+
+
+def _suite(long: bool, k0: int, h: np.ndarray, l: np.ndarray, stop: float, cible: float) -> tuple[str, Optional[int]]:
+    """Issue après la cassure (bougie D k0) : objectif ou stop en premier ; les deux dans la même bougie = perdu ;
+    le jour de la cassure, seul l'objectif compte."""
+    if (long and h[k0] >= cible) or (not long and l[k0] <= cible):
+        return "gagné", k0
+    for k in range(k0 + 1, len(h)):
+        if l[k] < stop if long else h[k] > stop:
+            return "perdu", k
+        if h[k] >= cible if long else l[k] <= cible:
+            return "gagné", k
+    return "en cours", None
 
 
 def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dict], dict]:
@@ -101,11 +117,8 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
         k3 = int(np.searchsorted(jours_d.values, np.datetime64(jours_vue.iloc[b3]), side="left"))
         fin3 = k0 + 1 if (o[k0] < bos if long else o[k0] > bos) else k0
         p2 = float(ln[f"{cote}_touche2_prix"])
-        if k3 < fin3:
-            p3 = float(l[k3:fin3].min() if long else h[k3:fin3].max())
-            stop = min(p2, p3) if long else max(p2, p3)
-        else:
-            stop = float(ln[f"{cote}_stop"])
+        p3 = float((l[k3:fin3].min() if long else h[k3:fin3].max()) if k3 < fin3 else ln[f"{cote}_touche3_prix"])
+        stop = min(p2, p3) if long else max(p2, p3)
         if (long and not stop < bos < cible) or (not long and not cible < bos < stop):
             rejet("niveaux incohérents")
             continue
@@ -113,30 +126,29 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
             rejet("stop à plus de 15 %")
             continue
         entree = max(bos, o[k0]) if long else min(bos, o[k0])
-        rr = (cible - bos) / (bos - stop) if long else (bos - cible) / (stop - bos)
-        rr_reel = (cible - entree) / (entree - stop) if long else (entree - cible) / (stop - entree)
-        issue, fin = "en cours", None
-        if (long and h[k0] >= cible) or (not long and l[k0] <= cible):
-            issue, fin = "gagné", k0
-        else:
-            for k in range(k0 + 1, len(d)):
-                touche_stop = l[k] < stop if long else h[k] > stop
-                touche_cible = h[k] >= cible if long else l[k] <= cible
-                if touche_stop:
-                    issue, fin = "perdu", k
-                    break
-                if touche_cible:
-                    issue, fin = "gagné", k
-                    break
-        out.append({
-            "actif": ln["actif"], "classe": ln["classe"], "ut": ut, "cote": cote, "range": sr._range_txt(ln),
-            "bos": bos, "bos_ut": ln[f"{cote}_bos_ut"], "casse": casse.date().isoformat(), "stop": stop,
-            "cible": cible, "entree": entree, "rr": rr, "rr_reel": rr_reel, "note": note,
-            "risque": abs(bos / stop - 1), "issue": issue,
-            "jours": (fin - k0) if fin is not None else np.nan,
-            "r": (rr if issue == "gagné" else -1.0 if issue == "perdu" else np.nan),
-            "r_reel": (rr_reel if issue == "gagné" else -1.0 if issue == "perdu" else np.nan),
-        })
+        t = {"actif": ln["actif"], "classe": ln["classe"], "ut": ut, "cote": cote, "range": sr._range_txt(ln),
+             "bos": bos, "bos_ut": ln[f"{cote}_bos_ut"], "casse": casse.date().isoformat(), "p2": p2, "p3": p3,
+             "cible": cible, "entree": entree, "note": note}
+        # Variantes du stop (essai du 19/12/2026) : "" = règle actuelle (le plus bas des deux points),
+        # "_2e" = sous le 2e point, "_3e" = sous le 3e point. Mêmes trades, même entrée, même objectif.
+        for suffixe, sl in (("", stop), ("_2e", p2), ("_3e", p3)):
+            if (long and not sl < entree) or (not long and not sl > entree):
+                t.update({f"stop{suffixe}": sl, f"rr{suffixe}": np.nan, f"issue{suffixe}": "stop au-delà de l'entrée",
+                          f"r{suffixe}": np.nan, f"risque{suffixe}": np.nan, f"jours{suffixe}": np.nan})
+                if suffixe == "":
+                    t.update({"rr_reel": np.nan, "r_reel": np.nan})
+                continue
+            rr = (cible - bos) / (bos - sl) if long else (bos - cible) / (sl - bos)
+            rr_reel = (cible - entree) / (entree - sl) if long else (entree - cible) / (sl - entree)
+            issue, fin = _suite(long, k0, h, l, sl, cible)
+            t.update({f"stop{suffixe}": sl, f"rr{suffixe}": rr, f"issue{suffixe}": issue,
+                      f"risque{suffixe}": abs(bos / sl - 1),
+                      f"jours{suffixe}": (fin - k0) if fin is not None else np.nan,
+                      f"r{suffixe}": (rr if issue == "gagné" else -1.0 if issue == "perdu" else np.nan)})
+            if suffixe == "":
+                t.update({"rr_reel": rr_reel,
+                          "r_reel": rr_reel if issue == "gagné" else -1.0 if issue == "perdu" else np.nan})
+        out.append(t)
     return out, rejets
 
 
@@ -181,6 +193,33 @@ def resume(trades: pd.DataFrame, infos: dict) -> str:
     for a, b in TRANCHES:
         nom = f"{a:g} à {b:g}" if np.isfinite(b) else f"{a:g} et plus"
         lignes.append(_ligne(nom, trades[(trades.rr >= a) & (trades.rr < b)]))
+    lignes += ["", "## Où mettre le stop : sous le 2e point ou sous le 3e (mêmes trades, même entrée)", "",
+               "| Stop | Trades | Terminés | Réussite | Moyenne par trade | Total | R:R médian | Risque médian "
+               "| R:R ≥ 2 : réussite / moyenne (nombre) | R:R ≥ 3 : réussite / moyenne (nombre) |",
+               "|---|---|---|---|---|---|---|---|---|---|"]
+    for suffixe, nom in (("", "le plus bas des deux (actuel)"), ("_2e", "sous le 2e point"), ("_3e", "sous le 3e point")):
+        if f"issue{suffixe}" not in trades:
+            continue
+        v = trades[trades[f"rr{suffixe}"].notna()]
+        fini = v[v[f"issue{suffixe}"].isin(["gagné", "perdu"])]
+        if fini.empty:
+            continue
+
+        def stats(x, suffixe=suffixe):
+            x = x[x[f"issue{suffixe}"].isin(["gagné", "perdu"])]
+            if not len(x):
+                return "–"
+            return f"{(x[f'issue{suffixe}'] == 'gagné').mean():.0%} / {x[f'r{suffixe}'].mean():+.2f} R ({len(x)})"
+        lignes.append(f"| {nom} | {len(v)} | {len(fini)} | {(fini[f'issue{suffixe}'] == 'gagné').mean():.0%} | "
+                      f"{fini[f'r{suffixe}'].mean():+.2f} R | {fini[f'r{suffixe}'].sum():+.1f} R | "
+                      f"{v[f'rr{suffixe}'].median():.2f} | {v[f'risque{suffixe}'].median():.1%} | "
+                      f"{stats(v[v[f'rr{suffixe}'] >= 2])} | {stats(v[v[f'rr{suffixe}'] >= 3])} |")
+    if "p2" in trades:
+        n_egal = int((trades.p2 == trades.p3).sum())
+        n_bas = int((trades.p3 < trades.p2).sum()) if (trades.cote == "bas").all() else int(
+            ((trades.cote == "bas") & (trades.p3 < trades.p2) | (trades.cote == "haut") & (trades.p3 > trades.p2)).sum())
+        lignes += ["", f"3e point au-delà du 2e (plus bas pour un achat) : {n_bas} trades ; au même prix : {n_egal}. "
+                   "Un stop « au-delà de l'entrée » (point au-dessus du BOS pour un achat) ne compte pas dans sa ligne."]
     lignes += ["", "## Actions / cryptos", "", entete]
     for c in ("action", "crypto"):
         for s in (2, 3):
@@ -199,7 +238,7 @@ def resume(trades: pd.DataFrame, infos: dict) -> str:
 def ecrire(sortie: str, trades: list[dict], infos: dict) -> None:
     t = pd.DataFrame(trades)
     if not t.empty:
-        t = t.drop_duplicates(subset=["actif", "cote", "bos", "stop", "cible", "casse"]).reset_index(drop=True)
+        t = t.drop_duplicates(subset=["actif", "cote", "bos", "p2", "p3", "cible", "casse"]).reset_index(drop=True)
     t.to_csv(os.path.join(sortie, "trades_rr.csv"), index=False)
     texte = resume(t, infos) if not t.empty else "# Backtest R:R : aucun trade"
     open(os.path.join(sortie, "resume.md"), "w").write(texte + "\n")
