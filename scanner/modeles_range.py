@@ -98,6 +98,8 @@ CASCADES = {
 # vues de la méthode du 17/12/2026 : zones et liquidité cherchées à partir du D
 CASCADES.update({ut: ["D", "4h", "1h", "30m", "15m", "5m"] for ut in ("2D", "3D", "5D")})
 CASCADES["M"] = ["W", "D", "4h", "1h", "30m", "15m", "5m"]
+# BOS de la 3e touche (19/12/2026) : on passe aussi par le 3h et le 2h (après le 4h, avant le 1h)
+CASCADES_BOS = {ut: [u for x in c for u in ((x, "3h", "2h") if x == "4h" else (x,))] for ut, c in CASCADES.items()}
 COTES = ("haut", "bas")
 QUART_SEUIL = 0.25    # zone et liquidité de la 3e touche : dans le quart du range côté touche
 MODELE = {"haut": "distribution", "bas": "accumulation"}
@@ -768,81 +770,107 @@ def bos_dans_la_jambe(piv: list, d: int, k2: int, kp: int, cote: str, limite: Op
     return min(apres, key=lambda p: (p.prix if bas else -p.prix, -p.barre))
 
 
-def suivre_le_bos(hi, lo, cl, op, k2: int, kp: int, kb: int, prix: float, cote: str, ext: float,
-                  depart: int, contexte: int = 30, limite: Optional[float] = None) -> tuple:
-    """Suit le BOS à partir de la barre `depart` : cassé dès qu'une mèche le dépasse. Si le prix va plus bas (plus
-    haut pour une distribution) sans le casser, il va chercher la zone suivante (la zone de demande après la
-    liquidité) : le BOS est recalculé jusqu'à ce nouveau plus bas (bos_dans_la_jambe), s'il est plus proche. Pour
-    la bougie du nouveau plus bas, c'est sa clôture qui compte (on ne sait pas si sa mèche vient avant ou après).
-    Renvoie (barre de la cassure ou None, barre de la prise, barre du BOS, prix du BOS, point extrême)."""
-    bas = cote == "bas"
-    tout, d = None, max(0, k2 - contexte)
-    for j in range(depart, len(hi)):
-        if (lo[j] < ext) if bas else (hi[j] > ext):
-            ext = lo[j] if bas else hi[j]
-            if tout is None:
-                tout = zigzag(hi[d:], lo[d:], cl[d:], op[d:])
-            nb = bos_dans_la_jambe(tout, d, k2, j, cote, limite)
-            if nb is not None and ((nb.prix < prix) if bas else (nb.prix > prix)):
-                kb, prix = nb.barre + d, nb.prix
-            kp = j
-            if (cl[j] >= prix) if bas else (cl[j] <= prix):
-                return j, kp, kb, prix, ext
+class Fenetres:
+    """Bougies de chaque unité de temps entre `debut` et `fin_max`, chargées une seule fois ; `(ut, fin)` donne
+    celles qui commencent avant `fin`. Si la fenêtre entière est refusée (trop longue pour une unité fine), on
+    redemande à chaque fois jusqu'à `fin`."""
+
+    def __init__(self, barres: SourceBarres, debut: pd.Timestamp, fin_max: pd.Timestamp):
+        self.barres, self.debut, self.fin_max, self.cache = barres, debut, fin_max, {}
+
+    def __call__(self, ut: str, fin: pd.Timestamp) -> Optional[pd.DataFrame]:
+        if ut not in self.cache:
+            df = self.barres(ut, self.debut, self.fin_max)
+            self.cache[ut] = None if df is None else df.reset_index(drop=True)
+        df = self.cache[ut]
+        if df is None or df.empty:
+            df = self.barres(ut, self.debut, fin)
+            return None if df is None else df.reset_index(drop=True)
+        return df[df["start"] < fin]
+
+
+def chercher_bos(fenetres: Fenetres, cascade: list[str], cote: str, debut2: pd.Timestamp, fin2: pd.Timestamp,
+                 debut3: pd.Timestamp, fin: pd.Timestamp, cible: Optional[float] = None, contexte: int = 30,
+                 limite: Optional[float] = None) -> Optional[tuple]:
+    """BOS avec le 3e point = la 1re bougie de [debut3, fin) qui atteint `cible` (la prise de liquidité), ou, sans
+    cible (ou si elle n'est pas atteinte), la bougie la plus basse (haute) de [debut3, fin). On part de la plus
+    grande unité de la cascade et on descend tant qu'il n'y a pas de sommet sous le 0,25 (bos_dans_la_jambe).
+    Renvoie (ut, bougies, barre du 3e point, barre du BOS, prix du BOS) ou None."""
+    for ut in cascade:
+        df = fenetres(ut, fin)
+        if df is None or df.empty:
             continue
-        if (hi[j] >= prix) if bas else (lo[j] <= prix):
-            return j, kp, kb, prix, ext
-    return None, kp, kb, prix, ext
+        k2 = _position_extreme(df, debut2, fin2, cote)
+        st = df["start"]
+        hi, lo, cl, op = (df[x].to_numpy(float) for x in ("high", "low", "close", "open"))
+        dans = ((st >= debut3) & (st < fin)).to_numpy()
+        if k2 is None or not dans.any():
+            continue
+        atteint = dans & ((lo <= cible) if cote == "bas" else (hi >= cible)) if cible is not None else None
+        kp = (int(np.flatnonzero(atteint)[0]) if atteint is not None and atteint.any()
+              else _position_extreme(df, debut3, fin, cote))
+        if kp is None or kp <= k2:
+            continue
+        d = max(0, k2 - contexte)
+        piv = zigzag(hi[d:kp + 1], lo[d:kp + 1], cl[d:kp + 1], op[d:kp + 1])
+        b = bos_dans_la_jambe(piv, d, k2, kp, cote, limite)
+        if b is not None:
+            return ut, df, kp, b.barre + d, b.prix
+    return None
+
+
+def suivre_le_bos(bos: "Bos", df: pd.DataFrame, depart: int, cote: str,
+                  rechercher: Callable[[pd.Timestamp], Optional[tuple]]) -> "Bos":
+    """Suit le BOS sur les bougies `df` à partir de la barre `depart` (modifie `bos`) : cassé dès qu'une mèche le
+    dépasse. Si le prix va plus bas (plus haut pour une distribution) sans le casser, ce nouveau plus bas devient le
+    3e point : le BOS est recherché à nouveau dans toute la cascade (`rechercher(fin de la bougie)`), et gardé s'il
+    est plus proche (19/12/2026). Pour la bougie du nouveau plus bas, c'est sa clôture qui compte (on ne sait pas
+    si sa mèche vient avant ou après)."""
+    bas = cote == "bas"
+    hi, lo, cl = (df[x].to_numpy(float) for x in ("high", "low", "close"))
+    for j in range(depart, len(df)):
+        if (lo[j] < bos.extreme) if bas else (hi[j] > bos.extreme):
+            bos.extreme, bos.prise = (lo[j] if bas else hi[j]), df["start"].iat[j]
+            r = rechercher(df["end"].iat[j])
+            if r is not None and ((r[4] < bos.prix) if bas else (r[4] > bos.prix)):
+                ut, dfb, _, kb, prix = r
+                bos.ut, bos.prix, bos.debut = ut, prix, dfb["start"].iat[kb]
+            if (cl[j] >= bos.prix) if bas else (cl[j] <= bos.prix):
+                bos.casse = df["start"].iat[j]
+                return bos
+            continue
+        if (hi[j] >= bos.prix) if bas else (lo[j] <= bos.prix):
+            bos.casse = df["start"].iat[j]
+            return bos
+    return bos
 
 
 def niveau_bos(barres: SourceBarres, cascade: list[str], cote: str, debut2: pd.Timestamp, fin2: pd.Timestamp,
                debut3: pd.Timestamp, fin3: pd.Timestamp, cible: float, contexte: int = 30,
                limite: Optional[float] = None) -> Optional[Bos]:
-    """BOS d'une 3e touche (18/12/2026). Sur la jambe du Zig Zag entre la 2e touche (bougie [debut2, fin2) de la vue)
-    et la prise de liquidité (1re bougie de [debut3, fin3) qui atteint `cible`, la cible de la 3e touche) : le
-    sommet le plus haut de cette jambe, puis le sommet le plus bas entre lui et la prise (accumulation ; l'inverse
-    avec les creux pour une distribution ; règle du 19/12/2026, avant : le dernier creux), sous le 0,25 du range
-    (`limite`). Comme pour la liquidité : rien dans une unité de temps, on descend.
+    """BOS d'une 3e touche (18/12/2026 ; règle du 19/12/2026). Entre la 2e touche (bougie [debut2, fin2) de la vue)
+    et le 3e point (la prise de liquidité : 1re bougie de [debut3, fin3) qui atteint `cible`), le sommet le plus
+    haut ; puis, entre lui et le 3e point, le sommet le plus bas sous le 0,25 du range (`limite`) (l'inverse avec
+    les creux pour une distribution ; avant le 19/12 : le dernier creux). Rien dans une unité de temps : on
+    descend. Rien dans aucune unité au moment de la prise : 3e point = le plus bas de [debut3, fin3).
 
-    Le BOS est cassé dès qu'une mèche le dépasse après la prise (pour la bougie de la prise elle-même : sa
-    clôture, on ne sait pas si sa mèche vient avant ou après) ; `casse` regarde jusqu'à `fin3`. Si le prix va
-    plus bas avant la cassure, le BOS suit le nouveau plus bas (suivre_le_bos, 19/12/2026)."""
-    # 1er passage : 3e point = la prise de liquidité ; 2e passage, si aucune unité n'a de BOS (sous le 0,25) à ce
-    # moment-là : 3e point = le plus bas atteint dans la bougie de la 3e touche (19/12/2026)
-    for au_plus_bas in (False, True):
-        for ut in cascade:
-            df = barres(ut, debut2 - pd.Timedelta(days=10), fin3)
-            if df is None or df.empty:
-                continue
-            df = df.reset_index(drop=True)
-            k2 = _position_extreme(df, debut2, fin2, cote)
-            hi, lo, cl, op = (df[x].to_numpy(float) for x in ("high", "low", "close", "open"))
-            st = df["start"]
-            dans = ((st >= debut3) & (st < fin3)).to_numpy()
-            atteint = dans & ((lo <= cible) if cote == "bas" else (hi >= cible))
-            if k2 is None or not dans.any():
-                continue
-            kp = int(np.flatnonzero(atteint)[0]) if atteint.any() else _position_extreme(df, debut3, fin3, cote)
-            if au_plus_bas:
-                plus_bas = _position_extreme(df, debut3, fin3, cote)
-                if plus_bas is None or plus_bas == kp:
-                    continue                           # déjà regardé au 1er passage
-                kp = plus_bas
-            if kp is None or kp <= k2:
-                continue
-            d = max(0, k2 - contexte)
-            piv = zigzag(hi[d:kp + 1], lo[d:kp + 1], cl[d:kp + 1], op[d:kp + 1])
-            b = bos_dans_la_jambe(piv, d, k2, kp, cote, limite)
-            if b is None:
-                continue                           # pas de sommet sous le 0,25 : unité de temps inférieure
-            kb, prix, ext = b.barre + d, b.prix, (lo[kp] if cote == "bas" else hi[kp])
-            if (cote == "bas" and cl[kp] >= prix) or (cote == "haut" and cl[kp] <= prix):
-                jc = kp
-            else:
-                jc, kp, kb, prix, ext = suivre_le_bos(hi, lo, cl, op, k2, kp, kb, prix, cote, ext, kp + 1, contexte,
-                                                      limite)
-            return Bos(ut, prix=prix, debut=st.iat[kb], prise=st.iat[kp], casse=st.iat[jc] if jc is not None else None,
-                       vu_jusqu_a=df["end"].iat[-1], extreme=ext)
-    return None
+    Le BOS est cassé dès qu'une mèche le dépasse après le 3e point (pour la bougie du 3e point elle-même : sa
+    clôture) ; `casse` regarde jusqu'à `fin3`. Si le prix va plus bas avant la cassure, le BOS est recherché à
+    nouveau jusqu'à ce nouveau plus bas (suivre_le_bos)."""
+    fen = Fenetres(barres, debut2 - pd.Timedelta(days=10), fin3)
+    r = (chercher_bos(fen, cascade, cote, debut2, fin2, debut3, fin3, cible, contexte, limite)
+         or chercher_bos(fen, cascade, cote, debut2, fin2, debut3, fin3, None, contexte, limite))
+    if r is None:
+        return None
+    ut, df, kp, kb, prix = r
+    bas = cote == "bas"
+    bos = Bos(ut, prix=prix, debut=df["start"].iat[kb], prise=df["start"].iat[kp], vu_jusqu_a=df["end"].iat[-1],
+              extreme=float(df["low"].iat[kp] if bas else df["high"].iat[kp]))
+    if (float(df["close"].iat[kp]) >= prix) if bas else (float(df["close"].iat[kp]) <= prix):
+        bos.casse = df["start"].iat[kp]
+        return bos
+    return suivre_le_bos(bos, df, kp + 1, cote, lambda fin: chercher_bos(fen, cascade, cote, debut2, fin2, debut3,
+                                                                         fin, None, contexte, limite))
 
 
 def seuil_cote(df: pd.DataFrame, ut: str, barres: SourceBarres, cote: str, barre_extreme: int,

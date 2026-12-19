@@ -54,7 +54,7 @@ NY = "America/New_York"
 OUVERTURE = 9 * 60 + 30   # 9 h 30, heure de New York
 FERMETURE = 16 * 60
 UTS = ("D",)                   # W retiré le 11/11/2026, 4h retiré le 02/12/2026 : vue D minimum
-MINUTES = {"4h": 240, "1h": 60, "30m": 30, "15m": 15, "5m": 5}
+MINUTES = {"4h": 240, "3h": 180, "2h": 120, "1h": 60, "30m": 30, "15m": 15, "5m": 5}
 DEBUT_JOUR_ACTIONS = "2016-01-01"
 DEBUT_JOUR_CRYPTO = "2021-01-01"
 # Cours Alpaca ajustés des divisions et des dividendes, pas des scissions (17/12/2026) : comme le graphique
@@ -413,7 +413,12 @@ class Actif:
 
     def _barres_binance(self, ut: str, debut: pd.Timestamp, fin: pd.Timestamp) -> pd.DataFrame:
         """Crypto : bougies Binance de l'unité de temps demandée (1h, 30 min…), sans passer par le 5 min
-        (jusqu'à 12 fois moins de bougies à télécharger), gardées pour les fenêtres suivantes."""
+        (jusqu'à 12 fois moins de bougies à télécharger), gardées pour les fenêtres suivantes. Le 3h n'existe pas
+        chez Binance : il est fait à partir du 1h (bougies de 0 h, 3 h, 6 h… UTC, comme TradingView)."""
+        if ut == "3h":
+            h1 = self._barres_binance("1h", debut, fin)
+            return terminees(agreger(h1.rename(columns={"start": "t"})[["t", "open", "high", "low", "close"]], 180,
+                                     False), self.maintenant)
         for u, d, f, df in self._cinq:
             if u == ut and d <= debut and fin <= f:
                 return df
@@ -636,31 +641,22 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
     touche), cherché de l'unité de la vue vers le 5 min ; cassé dès qu'une mèche le dépasse : dans l'unité du
     BOS jusqu'à la fin de la bougie c, puis sur les bougies D suivantes (18/12/2026). Le BOS doit être sous le
     0,25 du range (`limite`, au-dessus pour une distribution ; 19/12/2026)."""
-    bos = mr.niveau_bos(actif.barres, mr.CASCADES.get(ut, mr.CASCADES["D"]), cote, df.at[b2, "start"],
-                        df.at[b2, "end"], df.at[c, "start"], df.at[c, "end"], cible, limite=limite)
+    cascade = mr.CASCADES_BOS.get(ut, mr.CASCADES_BOS["D"])
+    bos = mr.niveau_bos(actif.barres, cascade, cote, df.at[b2, "start"], df.at[b2, "end"], df.at[c, "start"],
+                        df.at[c, "end"], cible, limite=limite)
     if bos is None or bos.casse is not None:
         return bos
-    # après les bougies regardées dans l'unité du BOS : bougies D. Si le prix va plus bas sans casser le BOS, le
-    # BOS suit le nouveau plus bas (recalculé en D jusqu'à lui, s'il est plus proche ; 19/12/2026)
+    # après les bougies regardées dans l'unité du BOS : bougies D. Si le prix va plus bas sans casser le BOS, ce
+    # nouveau plus bas devient le 3e point et le BOS est recherché à nouveau dans toute la cascade (19/12/2026)
     jour = actif.serie("D").reset_index(drop=True)
     depart = bos.vu_jusqu_a if bos.vu_jusqu_a is not None else df.at[c, "end"]
     suite = np.flatnonzero((jour["start"] >= depart).to_numpy())
     if not len(suite):
         return bos
-    hi, lo, cl, op = (jour[x].to_numpy(float) for x in ("high", "low", "close", "open"))
-    k2 = mr._position_extreme(jour, df.at[b2, "start"], df.at[b2, "end"], cote)
-    if k2 is None or k2 >= suite[0]:
-        k2 = max(0, int(suite[0]) - 1)
-    jc, kp, kb, prix, ext = mr.suivre_le_bos(hi, lo, cl, op, k2, -1, -1, bos.prix, cote, bos.extreme, int(suite[0]),
-                                             limite=limite)
-    if kb != -1:                                  # nouveau BOS, sur les bougies D
-        bos.ut, bos.prix, bos.debut = "D", prix, jour.at[kb, "start"]
-    if kp != -1:
-        bos.prise = jour.at[kp, "start"]
-    bos.extreme = ext
-    if jc is not None:
-        bos.casse = jour.at[jc, "start"]
-    return bos
+    fen = mr.Fenetres(actif.barres, df.at[b2, "start"] - pd.Timedelta(days=10), jour["end"].iat[-1])
+    return mr.suivre_le_bos(bos, jour, int(suite[0]), cote,
+                            lambda fin: mr.chercher_bos(fen, cascade, cote, df.at[b2, "start"], df.at[b2, "end"],
+                                                        df.at[c, "start"], fin, None, limite=limite))
 
 
 def sl_trop_loin(cote: str, cours: float, point2: float, point3: float, sl_max: float = SL_MAX) -> bool:

@@ -372,6 +372,24 @@ def test_bos_suit_le_nouveau_plus_bas_avant_la_cassure():
                          limite=103) is None                 # aucun sommet sous 103 : pas de BOS
 
 
+def test_bos_recherche_dans_toute_la_cascade_au_nouveau_plus_bas():
+    # 19/12/2026 (DHI) : BOS trouvé en 1h à la prise (137,34) ; au nouveau plus bas, on refait toute la cascade
+    # et le 2h a un sommet plus proche (133,76) : il devient le BOS, cassé par la 1re mèche au-dessus
+    h = _barres_1h([136, 135, 132, 131, 129, 131, 133.5, 134])
+    t = h["start"]
+    bos = mr.Bos("1h", prix=137.34, debut=t[0], prise=t[1], extreme=134.8)
+    vus = []
+
+    def rechercher(fin):
+        vus.append(fin)
+        return ("2h", h, 4, 0, 133.76) if fin > t[4] else None
+    mr.suivre_le_bos(bos, h, 2, "bas", rechercher)
+    assert len(vus) == 3                                        # 3 nouveaux plus bas : t2, t3, t4
+    assert bos.ut == "2h" and bos.prix == pytest.approx(133.76) and bos.prise == t[4]
+    assert bos.extreme == pytest.approx(128.8) and bos.casse == t[7]   # t6 : mèche 133,7, pas encore ; t7 : 134,2
+    assert mr.CASCADES_BOS["W"][:6] == ["W", "D", "4h", "3h", "2h", "1h"]
+
+
 def test_versions_a_et_b_de_la_notification():
     maintenant = pd.Timestamp("2026-12-19 01:00", tz="UTC")
     base = {"actif": "AOS", "nom": "A. O. Smith", "classe": "action", "ut": "D", "type_range": "baisse",

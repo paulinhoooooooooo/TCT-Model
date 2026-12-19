@@ -423,13 +423,17 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     - **Version B, prévenir avant la zone.** Seulement les modèles qui attendent leur 3e touche et dont le
       cours est à moins de 5 % de la cible (la 1re zone que le prix rencontre : la liquidité, sinon la zone
       de demande, sinon le bas du range). Une fois la zone touchée, le modèle n'est plus envoyé.
-29. **BOS qui déclenche l'achat (19/12/2026)** (`modeles_range.bos_dans_la_jambe`). Entre la 2e touche et le
-    3e point (la prise de liquidité, puis le nouveau plus bas s'il y en a un), on prend le **sommet le plus
-    haut** du Zig Zag ; puis, entre ce sommet et le 3e point, le **sommet le plus bas, sous le 0,25 du range** :
-    c'est le BOS (avant : le dernier creux). Distribution : le creux le plus bas, puis le creux le plus haut
-    après lui, au-dessus du 0,25 côté haut. Pas de tel sommet dans la vue : on descend d'unité de temps (W, D,
-    4h, 1h… 5 min). S'il n'y en a dans aucune unité au moment de la prise de liquidité, on reprend avec le
-    3e point au plus bas de la bougie de la 3e touche. Cassé dès qu'une mèche le dépasse, comme avant.
-    Exemple DHI (range W 129,96 → 169,70, 0,25 à 139,90) : 2e touche 129,95 (14/10), 3e point le 17/12.
-    Sommet le plus haut 161,10 (05/11). Sous 139,90 : rien en W, en D (158,58 trop haut) ni en 4h ; en 1h,
-    137,34 (15/12) = BOS (avant : creux 140,50 du 19/11).
+29. **BOS qui déclenche l'achat (19/12/2026)** (`modeles_range.bos_dans_la_jambe`, `chercher_bos`). Entre la 2e
+    touche et le 3e point, on prend le **sommet le plus haut** du Zig Zag ; puis, entre ce sommet et le 3e point,
+    le **sommet le plus bas, sous le 0,25 du range** : c'est le BOS (avant : le dernier creux). Distribution : le
+    creux le plus bas, puis le creux le plus haut après lui, au-dessus du 0,25 côté haut.
+    - Pas de tel sommet dans la vue : on descend d'unité de temps, **W, D, 4h, 3h, 2h, 1h, 30 min, 15 min,
+      5 min** (le 3h et le 2h seulement pour le BOS ; la liquidité et la zone gardent W, D, 4h, 1h…).
+    - 3e point = la prise de liquidité. S'il n'y a de BOS dans aucune unité à ce moment-là : le plus bas de la
+      bougie de la 3e touche.
+    - Si le prix va plus bas sans casser le BOS, ce nouveau plus bas devient le 3e point et le BOS est recherché
+      à nouveau dans toute la cascade ; on le garde s'il est plus proche.
+    - Cassé dès qu'une mèche le dépasse, comme avant.
+    Exemple DHI (range W 129,96 → 169,70, 0,25 à 139,90) : 2e touche 129,95 (14/10), sommet le plus haut 161,10
+    (05/11). À la prise de liquidité (15/12) : rien sous 139,90 en W, D, 4h, 3h ni 2h ; en 1h, 137,34. Nouveau
+    plus bas le 17/12 (128,79) : en 2h, sommet 133,76 (16/12) = BOS (avant : creux 140,50 du 19/11).
