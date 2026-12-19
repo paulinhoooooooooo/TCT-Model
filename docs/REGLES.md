@@ -440,3 +440,11 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
 30. **Vue M : modèle retiré (19/12/2026).** Si le range est encore visible en vue M (la vue la plus haute où son
     trait du Zig Zag existe est le mensuel), il est trop long : il n'est ni dans les notifications ni dans la
     liste des modèles du rapport (il reste dans ranges.csv). Exemple : SYK (vue M) n'est plus envoyé.
+31. **Zone de demande (ou d'offre) à partir de la vue du range, sous le 0,25 (19/12/2026)**
+    (`modeles_range.zone_offre_demande`). On part de la vue du range (W pour un range W ; D pour 2D, 3D, 5D) :
+    bougie 1 = la plus basse de la touche, FVG avec la bougie 3, zone = toute la bougie 1. La zone doit être
+    **sous le 0,25 du range** (au-dessus du 0,25 côté haut pour une offre) ; sinon, ou sans FVG, on descend
+    d'unité de temps (W, D, 4h, 1h…). Avant : en W, la bougie 3 n'était pas chargée, on partait donc du D ; et
+    une zone qui dépassait le 0,25 était simplement ignorée, sans descendre.
+    Exemple PHM W (0,25 à 115,05) : FVG en W, zone 106,91 – 115,10, qui dépasse le 0,25 de 5 centimes ; en D,
+    zone 106,91 – 109,74 (14/10) : c'est elle qui compte.

@@ -686,18 +686,24 @@ def _position_extreme(df: pd.DataFrame, debut: pd.Timestamp, fin: pd.Timestamp, 
     return int(pos[k])
 
 
+APRES_BOUGIE_1 = {"M": pd.Timedelta(days=100), "W": pd.Timedelta(days=22)}   # pour voir les 2 bougies suivantes
+
+
 def zone_offre_demande(barres: SourceBarres, cascade: list[str], cote: str, debut: pd.Timestamp,
                        fin: pd.Timestamp, meche_min: float = MECHE_MIN,
-                       apres: pd.Timedelta = pd.Timedelta(days=6)) -> Optional[Zone]:
+                       apres: pd.Timedelta = pd.Timedelta(days=6), limite: Optional[float] = None) -> Optional[Zone]:
     """Zone d'offre (cote="haut") ou de demande (cote="bas") de la touche située dans la bougie
     [debut, fin) de l'unité de temps du range (règle du 02/12/2026) :
       * bougie 1 = la bougie de l'extrême (la plus basse pour une demande, la plus haute pour une offre) ;
       * il faut un FVG entre la bougie 1 et la bougie 3 (la 2e après) : bas de la 3 au-dessus du haut de
         la 1 (demande), haut de la 3 sous le bas de la 1 (offre) ;
-      * la zone est toute la bougie 1, d'une extrémité à l'autre (du bas au haut).
-    Sans FVG, on descend d'unité de temps. `meche_min` n'est plus utilisé (ancienne règle des 40 %)."""
+      * la zone est toute la bougie 1, d'une extrémité à l'autre (du bas au haut) ;
+      * elle doit être sous le 0,25 du range (`limite` ; au-dessus pour une offre), 19/12/2026.
+    Sans FVG, ou zone qui dépasse le 0,25, on descend d'unité de temps. On part de la vue du range (W compris :
+    avant le 19/12, la bougie 3 n'était pas chargée en W, on partait donc du D). `meche_min` n'est plus utilisé
+    (ancienne règle des 40 %)."""
     for ut in cascade:
-        df = barres(ut, debut, fin + apres)          # la bougie 1 et les deux suivantes
+        df = barres(ut, debut, fin + max(apres, APRES_BOUGIE_1.get(ut, apres)))   # la bougie 1 et les 2 suivantes
         if df is None or df.empty:
             continue
         df = df.reset_index(drop=True)
@@ -707,6 +713,8 @@ def zone_offre_demande(barres: SourceBarres, cascade: list[str], cote: str, debu
         h1, l1 = float(df.at[k, "high"]), float(df.at[k, "low"])
         h3, l3 = float(df.at[k + 2, "high"]), float(df.at[k + 2, "low"])
         if (cote == "bas" and l3 > h1) or (cote == "haut" and h3 < l1):
+            if limite is not None and ((cote == "bas" and h1 > limite) or (cote == "haut" and l1 < limite)):
+                continue                           # zone qui dépasse le 0,25 : unité de temps inférieure
             return Zone(ut, bas=l1, haut=h1, debut=df.at[k, "start"])
     return None
 
@@ -882,8 +890,8 @@ def seuil_cote(df: pd.DataFrame, ut: str, barres: SourceBarres, cote: str, barre
     niv = niveaux(haut, bas)
     debut, fin = df.at[barre_extreme, "start"], df.at[barre_extreme, "end"]
     fin_jambe = df.at[min(barre_milieu, len(df) - 1), "end"]
-    zone = zone_offre_demande(barres, cascade, cote, debut, fin, meche_min)
     limite = niv["0.25"] if cote == "haut" else niv["0.75"]
+    zone = zone_offre_demande(barres, cascade, cote, debut, fin, meche_min, limite=limite)
     liq = niveau_liquidite(barres, cascade, cote, debut, fin, fin_jambe, niv["0.5"], limite)
     return Seuil(zone=zone, liquidite=liq)
 

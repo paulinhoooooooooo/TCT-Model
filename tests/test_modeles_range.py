@@ -232,6 +232,21 @@ def test_pas_de_fvg_pas_de_zone():
     assert mr.zone_offre_demande(source({"D": jour}), ["D"], "haut", jour.start[1], jour.end[1]) is None
 
 
+def test_zone_en_w_tant_qu_elle_reste_sous_le_0_25():
+    # 19/12/2026 (PHM W) : on part de la vue W ; FVG en W (bas de la semaine 3 au-dessus du haut de la semaine 1)
+    sem = _bougies([(111.4, 115.1, 106.91, 113.3), (113.3, 120.96, 109.2, 120.9), (121.0, 127.3, 118.08, 124.5)],
+                   freq="7D", debut="2026-10-12")
+    jour = _bougies([(109.37, 109.74, 106.91, 109.1), (111.82, 113.73, 111.06, 112.7), (113.3, 115.1, 112.14, 113.3)],
+                    debut="2026-10-14")
+    src = source({"W": sem, "D": jour})
+    t0, t1 = sem.start[0], sem.end[0]
+    z = mr.zone_offre_demande(src, ["W", "D"], "bas", t0, t1, limite=116)
+    assert z.ut == "W" and (z.bas, z.haut) == (106.91, 115.1)
+    # le haut de la zone W (115,10) dépasse le 0,25 (115,05) : on descend en D, 106,91 - 109,74
+    z = mr.zone_offre_demande(src, ["W", "D"], "bas", t0, t1, limite=115.05)
+    assert z.ut == "D" and (z.bas, z.haut) == (106.91, 109.74)
+
+
 def test_liquidite_premier_sommet_intermediaire():
     # 4h : sommet 120 puis creux, rebond à 117 (entre 0 et 0,25 du range 100-120 : >= 115), puis milieu
     h4 = barres([118, 119, 120, 118, 116, 114, 115.5, 117, 115, 113, 111, 109], freq="4h")
