@@ -98,8 +98,10 @@ CASCADES = {
 # vues de la méthode du 17/12/2026 : zones et liquidité cherchées à partir du D
 CASCADES.update({ut: ["D", "4h", "1h", "30m", "15m", "5m"] for ut in ("2D", "3D", "5D")})
 CASCADES["M"] = ["W", "D", "4h", "1h", "30m", "15m", "5m"]
-# BOS de la 3e touche (19/12/2026) : on passe aussi par le 3h et le 2h (après le 4h, avant le 1h)
-CASCADES_BOS = {ut: [u for x in c for u in ((x, "3h", "2h") if x == "4h" else (x,))] for ut, c in CASCADES.items()}
+# BOS de la 3e touche (19/12/2026) : on passe aussi par le 3h et le 2h (après le 4h, avant le 1h), et par le
+# 45 min (après le 1h, avant le 30 min)
+_EN_PLUS_BOS = {"4h": ("3h", "2h"), "1h": ("45m",)}
+CASCADES_BOS = {ut: [u for x in c for u in (x,) + _EN_PLUS_BOS.get(x, ())] for ut, c in CASCADES.items()}
 COTES = ("haut", "bas")
 QUART_SEUIL = 0.25    # zone et liquidité de la 3e touche : dans le quart du range côté touche
 MODELE = {"haut": "distribution", "bas": "accumulation"}

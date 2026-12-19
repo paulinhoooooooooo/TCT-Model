@@ -30,6 +30,20 @@ def test_1h_actions_9h30_10h30():
     assert len(h1) == 7 and h1["start"].dt.tz_convert(sr.NY).dt.strftime("%H:%M").iloc[1] == "10:30"
 
 
+def test_45_min_actions_9h30_10h15_et_crypto_0h45():
+    # BOS (19/12/2026) : bougies 45 min comme TradingView, depuis 9 h 30 ; la dernière s'arrête à 16 h
+    df = sr.seance_actions(minutes_ny("2026-11-05", "09:30", "16:00", pas=5))
+    m45 = sr.agreger(df, sr.MINUTES["45m"], actions=True)
+    assert list(m45["start"].dt.tz_convert(sr.NY).dt.strftime("%H:%M")) == [
+        "09:30", "10:15", "11:00", "11:45", "12:30", "13:15", "14:00", "14:45", "15:30"]
+    assert m45["end"].dt.tz_convert(sr.NY).dt.strftime("%H:%M").iloc[-1] == "16:00"
+    assert m45["high"].iloc[0] == df["high"].iloc[:9].max()
+    t = pd.date_range("2026-11-05", periods=96, freq="15min", tz="UTC")
+    c = pd.DataFrame({"t": t, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5})
+    m45c = sr.agreger(c, 45, actions=False)
+    assert len(m45c) == 32 and m45c["start"].dt.strftime("%H:%M").tolist()[:3] == ["00:00", "00:45", "01:30"]
+
+
 def test_4h_crypto_en_utc():
     t = pd.date_range("2026-11-05", periods=48, freq="30min", tz="UTC")
     df = pd.DataFrame({"t": t, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5})
@@ -387,7 +401,8 @@ def test_bos_recherche_dans_toute_la_cascade_au_nouveau_plus_bas():
     assert len(vus) == 3                                        # 3 nouveaux plus bas : t2, t3, t4
     assert bos.ut == "2h" and bos.prix == pytest.approx(133.76) and bos.prise == t[4]
     assert bos.extreme == pytest.approx(128.8) and bos.casse == t[7]   # t6 : mèche 133,7, pas encore ; t7 : 134,2
-    assert mr.CASCADES_BOS["W"][:6] == ["W", "D", "4h", "3h", "2h", "1h"]
+    assert mr.CASCADES_BOS["W"] == ["W", "D", "4h", "3h", "2h", "1h", "45m", "30m", "15m", "5m"]
+    assert mr.CASCADES_BOS["5D"] == ["D", "4h", "3h", "2h", "1h", "45m", "30m", "15m", "5m"]
 
 
 def test_versions_a_et_b_de_la_notification():

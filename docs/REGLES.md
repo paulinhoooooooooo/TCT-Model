@@ -456,3 +456,9 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     Exemple ARES 3D (range 121,00 – 140,34, 0,25 à 125,84) : 2e touche le 16/12 (119,34). Zone de la 1re touche
     121,00 – 123,97 (20/11), traversée par la 2e ; zone de la 2e : 119,34 – 122,43 (D, 16/12, FVG avec le
     18/12) ; liquidité : 125,30 (1h, 17/12). Cible de la 3e touche : 125,30 (avant : 123,97).
+33. **Vue 45 min dans la recherche du BOS (19/12/2026)** (`modeles_range.CASCADES_BOS`). Ordre : W, D, 4h, 3h,
+    2h, 1h, **45 min**, 30 min, 15 min, 5 min. Bougies 45 min comme TradingView : depuis 9 h 30 pour les actions
+    (la dernière, 15 h 30 → 16 h, ne dure que 30 min) ; depuis 0 h UTC pour les cryptos (faites à partir du
+    15 min de Binance, qui n'a pas de 45 min).
+    Exemple APO 5D (0,25 à 117,80) : rien sous le 0,25 en D, 4h, 3h, 2h ni 1h ; en 45 min, BOS 107,86 (15/12),
+    cassé le 17/12 (avant : 108,29 en 30 min, cassé le même jour).

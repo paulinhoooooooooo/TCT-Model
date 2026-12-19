@@ -54,7 +54,7 @@ NY = "America/New_York"
 OUVERTURE = 9 * 60 + 30   # 9 h 30, heure de New York
 FERMETURE = 16 * 60
 UTS = ("D",)                   # W retiré le 11/11/2026, 4h retiré le 02/12/2026 : vue D minimum
-MINUTES = {"4h": 240, "3h": 180, "2h": 120, "1h": 60, "30m": 30, "15m": 15, "5m": 5}
+MINUTES = {"4h": 240, "3h": 180, "2h": 120, "1h": 60, "45m": 45, "30m": 30, "15m": 15, "5m": 5}
 DEBUT_JOUR_ACTIONS = "2016-01-01"
 DEBUT_JOUR_CRYPTO = "2021-01-01"
 # Cours Alpaca ajustés des divisions et des dividendes, pas des scissions (17/12/2026) : comme le graphique
@@ -413,12 +413,13 @@ class Actif:
 
     def _barres_binance(self, ut: str, debut: pd.Timestamp, fin: pd.Timestamp) -> pd.DataFrame:
         """Crypto : bougies Binance de l'unité de temps demandée (1h, 30 min…), sans passer par le 5 min
-        (jusqu'à 12 fois moins de bougies à télécharger), gardées pour les fenêtres suivantes. Le 3h n'existe pas
-        chez Binance : il est fait à partir du 1h (bougies de 0 h, 3 h, 6 h… UTC, comme TradingView)."""
-        if ut == "3h":
-            h1 = self._barres_binance("1h", debut, fin)
-            return terminees(agreger(h1.rename(columns={"start": "t"})[["t", "open", "high", "low", "close"]], 180,
-                                     False), self.maintenant)
+        (jusqu'à 12 fois moins de bougies à télécharger), gardées pour les fenêtres suivantes. Le 3h et le 45 min
+        n'existent pas chez Binance : ils sont faits à partir du 1h et du 15 min (bougies de 0 h, 3 h, 6 h… et de
+        0 h, 0 h 45, 1 h 30… UTC, comme TradingView)."""
+        if ut in ("3h", "45m"):
+            fines = self._barres_binance("1h" if ut == "3h" else "15m", debut, fin)
+            return terminees(agreger(fines.rename(columns={"start": "t"})[["t", "open", "high", "low", "close"]],
+                                     MINUTES[ut], False), self.maintenant)
         for u, d, f, df in self._cinq:
             if u == ut and d <= debut and fin <= f:
                 return df
