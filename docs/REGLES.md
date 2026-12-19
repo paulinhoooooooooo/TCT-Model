@@ -425,9 +425,11 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
       de demande, sinon le bas du range). Une fois la zone touchée, le modèle n'est plus envoyé.
 29. **BOS qui déclenche l'achat (19/12/2026)** (`modeles_range.bos_dans_la_jambe`). Entre la 2e touche et le
     3e point (la prise de liquidité, puis le nouveau plus bas s'il y en a un), on prend le **sommet le plus
-    haut** du Zig Zag ; puis, entre ce sommet et le 3e point, le **sommet le plus bas** : c'est le BOS (avant : le
-    dernier creux). Distribution : le creux le plus bas, puis le creux le plus haut après lui. Pas de sommet
-    après le plus haut dans la vue : on descend d'unité de temps (W, D, 4h, 1h…). Cassé dès qu'une mèche le
-    dépasse, comme avant.
-    Exemple DHI (range W) : 2e touche 129,95 (14/10), 3e point 128,79 (17/12). Sommet le plus haut 161,10
-    (05/11). En W, aucun sommet après ; en D, un seul : 158,58 (25/11) = BOS (avant : creux 140,50 du 19/11).
+    haut** du Zig Zag ; puis, entre ce sommet et le 3e point, le **sommet le plus bas, sous le 0,25 du range** :
+    c'est le BOS (avant : le dernier creux). Distribution : le creux le plus bas, puis le creux le plus haut
+    après lui, au-dessus du 0,25 côté haut. Pas de tel sommet dans la vue : on descend d'unité de temps (W, D,
+    4h, 1h… 5 min). S'il n'y en a dans aucune unité au moment de la prise de liquidité, on reprend avec le
+    3e point au plus bas de la bougie de la 3e touche. Cassé dès qu'une mèche le dépasse, comme avant.
+    Exemple DHI (range W 129,96 → 169,70, 0,25 à 139,90) : 2e touche 129,95 (14/10), 3e point le 17/12.
+    Sommet le plus haut 161,10 (05/11). Sous 139,90 : rien en W, en D (158,58 trop haut) ni en 4h ; en 1h,
+    137,34 (15/12) = BOS (avant : creux 140,50 du 19/11).

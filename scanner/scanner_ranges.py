@@ -631,12 +631,13 @@ def trop_loin_du_stop(cote: str, cours: float, stop: float, sl_max: float = SL_M
 
 
 def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, cible: float, b2: int,
-                        c: int) -> Optional[mr.Bos]:
+                        c: int, limite: Optional[float] = None) -> Optional[mr.Bos]:
     """BOS entre la 2e touche (bougie b2 de la vue) et la prise de liquidité (dans la bougie c, celle de la 3e
     touche), cherché de l'unité de la vue vers le 5 min ; cassé dès qu'une mèche le dépasse : dans l'unité du
-    BOS jusqu'à la fin de la bougie c, puis sur les bougies D suivantes (18/12/2026)."""
+    BOS jusqu'à la fin de la bougie c, puis sur les bougies D suivantes (18/12/2026). Le BOS doit être sous le
+    0,25 du range (`limite`, au-dessus pour une distribution ; 19/12/2026)."""
     bos = mr.niveau_bos(actif.barres, mr.CASCADES.get(ut, mr.CASCADES["D"]), cote, df.at[b2, "start"],
-                        df.at[b2, "end"], df.at[c, "start"], df.at[c, "end"], cible)
+                        df.at[b2, "end"], df.at[c, "start"], df.at[c, "end"], cible, limite=limite)
     if bos is None or bos.casse is not None:
         return bos
     # après les bougies regardées dans l'unité du BOS : bougies D. Si le prix va plus bas sans casser le BOS, le
@@ -650,7 +651,8 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
     k2 = mr._position_extreme(jour, df.at[b2, "start"], df.at[b2, "end"], cote)
     if k2 is None or k2 >= suite[0]:
         k2 = max(0, int(suite[0]) - 1)
-    jc, kp, kb, prix, ext = mr.suivre_le_bos(hi, lo, cl, op, k2, -1, -1, bos.prix, cote, bos.extreme, int(suite[0]))
+    jc, kp, kb, prix, ext = mr.suivre_le_bos(hi, lo, cl, op, k2, -1, -1, bos.prix, cote, bos.extreme, int(suite[0]),
+                                             limite=limite)
     if kb != -1:                                  # nouveau BOS, sur les bougies D
         bos.ut, bos.prix, bos.debut = "D", prix, jour.at[kb, "start"]
     if kp != -1:
@@ -754,7 +756,8 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         bos = None
         if a_l_heure:
             cible3 = seuil.prix(cote, rng.bas if cote == "bas" else rng.haut, milieu)
-            bos = bos_de_la_3e_touche(actif, ut, df, cote, cible3, b2, c)
+            quart = mr.niveaux(rng.haut, rng.bas)["0.75" if cote == "bas" else "0.25"]   # 0,25 côté touche
+            bos = bos_de_la_3e_touche(actif, ut, df, cote, cible3, b2, c, quart)
             if bos is not None and bos.casse is not None:
                 jb = int(np.searchsorted(df["start"].values, np.datetime64(bos.casse.tz_convert("UTC").tz_localize(None)),
                                          side="right")) - 1

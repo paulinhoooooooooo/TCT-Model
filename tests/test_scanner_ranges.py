@@ -363,6 +363,13 @@ def test_bos_suit_le_nouveau_plus_bas_avant_la_cassure():
     pas_encore = mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t[25], 101.5)
     assert pas_encore.casse is None and pas_encore.prix == pytest.approx(103.7)
     assert pas_encore.vu_jusqu_a == t[25]
+    # BOS sous le 0,25 du range (ici 104) : 108,7 est trop haut ; à la prise (t18), rien en dessous, donc on prend
+    # le 3e point au plus bas de la bougie de la 3e touche (t24) : 103,7
+    sous = mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t.iloc[-1] + pd.Timedelta(hours=1), 101.5,
+                         limite=104)
+    assert sous.prix == pytest.approx(103.7) and sous.prise == t[24] and sous.casse == t[27]
+    assert mr.niveau_bos(barres, ["1h"], "bas", t[2], t[6], t[16], t.iloc[-1] + pd.Timedelta(hours=1), 101.5,
+                         limite=103) is None                 # aucun sommet sous 103 : pas de BOS
 
 
 def test_versions_a_et_b_de_la_notification():
