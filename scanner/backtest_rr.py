@@ -22,7 +22,9 @@ deux compte comme perdue ; le jour de la cassure, seul l'objectif compte. Sans f
 Où mettre le stop (essai du 19/12/2026) : les mêmes trades sont aussi suivis avec le stop sous le 2e point, puis
 sous le 3e point (au lieu du plus bas des deux).
 
-Les actifs sont pris au hasard (graine fixe) jusqu'à la fin du temps donné (--minutes).
+Les actifs sont pris au hasard (graine fixe) jusqu'à la fin du temps donné (--minutes). Avec --tranche i/n, seul
+un actif sur n est analysé (le i-e, puis le (i+n)-e…) : n passages en parallèle couvrent tout l'univers, et
+--fusionner rassemble leurs dossiers en un seul résumé.
 
 Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/comparaison --minutes 130
 """
@@ -30,6 +32,7 @@ Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import random
 import sys
@@ -178,6 +181,37 @@ def _ligne(nom: str, t: pd.DataFrame) -> str:
             f"| {fini.r.sum():+.1f} R |")
 
 
+def simulation_capital(trades: pd.DataFrame, mise: float = 100.0, plafond: float = 1000.0) -> dict:
+    """100 € par trade, au plus `plafond` engagés : trades pris dans l'ordre de leur cassure (le meilleur R:R
+    d'abord le même jour) ; une place se libère le jour de la sortie (jours D ouvrés pour les actions, jours
+    pour les cryptos) ; un trade en cours garde sa place jusqu'au bout."""
+    t = trades.assign(casse=pd.to_datetime(trades.casse)).sort_values(["casse", "rr"], ascending=[True, False])
+    places, ouverts, pris = int(plafond // mise), [], []
+    sautes = 0
+    for r in t.itertuples():
+        ouverts = [f for f in ouverts if f > r.casse]
+        if len(ouverts) >= places:
+            sautes += 1
+            continue
+        if r.issue == "en cours":
+            fin = pd.Timestamp.max
+        else:
+            fin = r.casse + (pd.Timedelta(days=int(r.jours)) if r.classe == "crypto" else pd.offsets.BDay(int(r.jours)))
+        ouverts.append(fin)
+        pris.append(r)
+    p = pd.DataFrame(pris)
+    if p.empty:
+        return {"pris": 0, "sautes": sautes, "termines": 0, "gagnes": 0, "perdus": 0, "gain_moyen": np.nan,
+                "perte_moyenne": np.nan, "total": 0.0}
+    f = p[p.issue != "en cours"]
+    sortie = np.where(f.issue == "gagné", f.cible, f.stop)
+    eur = mise * np.where(f.cote == "bas", sortie / f.entree - 1, 1 - sortie / f.entree)
+    g = f.issue.to_numpy() == "gagné"
+    return {"pris": len(p), "sautes": sautes, "termines": len(f), "gagnes": int(g.sum()), "perdus": int((~g).sum()),
+            "gain_moyen": float(eur[g].mean()) if g.any() else np.nan,
+            "perte_moyenne": float(eur[~g].mean()) if (~g).any() else np.nan, "total": float(eur.sum())}
+
+
 def resume(trades: pd.DataFrame, infos: dict) -> str:
     entete = ("| Trades | Nombre | Terminés | Réussite | Moyenne par trade | Moyenne (entrée réelle) | Total |\n"
               "|---|---|---|---|---|---|---|")
@@ -187,7 +221,7 @@ def resume(trades: pd.DataFrame, infos: dict) -> str:
               f"même objectif). Échecs : {infos['echecs']}.", "",
               "## Par seuil de R:R (ce que le filtre garderait)", "", entete]
     lignes.append(_ligne("tous", trades))
-    for s in (1, 1.5, 2, 2.5, 3, 4):
+    for s in (1, 1.5, 2, 2.5, 3, 4, 5):
         lignes.append(_ligne(f"R:R ≥ {s:g}", trades[trades.rr >= s]))
     lignes += ["", "## Par tranche de R:R", "", entete]
     for a, b in TRANCHES:
@@ -220,6 +254,15 @@ def resume(trades: pd.DataFrame, infos: dict) -> str:
             ((trades.cote == "bas") & (trades.p3 < trades.p2) | (trades.cote == "haut") & (trades.p3 > trades.p2)).sum())
         lignes += ["", f"3e point au-delà du 2e (plus bas pour un achat) : {n_bas} trades ; au même prix : {n_egal}. "
                    "Un stop « au-delà de l'entrée » (point au-dessus du BOS pour un achat) ne compte pas dans sa ligne."]
+    lignes += ["", "## 100 € par trade, 1 000 € au maximum (10 trades ouverts à la fois)", "",
+               "Un trade qui arrive quand 10 trades sont déjà ouverts est sauté ; le même jour, le meilleur R:R passe "
+               "en premier. Gain en euros avec l'entrée réelle, sans frais.", "",
+               "| Filtre | Pris | Sautés | Terminés | Gagnés | Perdus | Gain moyen gagné | Perte moyenne | Total |",
+               "|---|---|---|---|---|---|---|---|---|"]
+    for s in (2, 2.5, 3, 4, 5):
+        c = simulation_capital(trades[trades.rr >= s])
+        lignes.append(f"| R:R ≥ {s:g} | {c['pris']} | {c['sautes']} | {c['termines']} | {c['gagnes']} | "
+                      f"{c['perdus']} | {c['gain_moyen']:+.2f} € | {c['perte_moyenne']:+.2f} € | {c['total']:+.0f} € |")
     lignes += ["", "## Actions / cryptos", "", entete]
     for c in ("action", "crypto"):
         for s in (2, 3):
@@ -242,6 +285,25 @@ def ecrire(sortie: str, trades: list[dict], infos: dict) -> None:
     t.to_csv(os.path.join(sortie, "trades_rr.csv"), index=False)
     texte = resume(t, infos) if not t.empty else "# Backtest R:R : aucun trade"
     open(os.path.join(sortie, "resume.md"), "w").write(texte + "\n")
+    with open(os.path.join(sortie, "infos.json"), "w") as f:
+        json.dump(infos, f)
+
+
+def fusionner(dossiers: list[str], sortie: str) -> None:
+    """Rassemble les passages par tranche (trades_rr.csv + infos.json de chaque dossier) en un seul résumé."""
+    os.makedirs(sortie, exist_ok=True)
+    trades, infos = [], {"actifs": 0, "univers": 0, "minutes": 0.0, "echecs": 0, "rejets": {}}
+    for d in dossiers:
+        t = pd.read_csv(os.path.join(d, "trades_rr.csv"))
+        trades += t.to_dict("records")
+        i = json.load(open(os.path.join(d, "infos.json")))
+        infos["date"] = i["date"]
+        for k in ("actifs", "univers", "echecs"):
+            infos[k] += i[k]
+        infos["minutes"] = max(infos["minutes"], i["minutes"])
+        for k, v in i["rejets"].items():
+            infos["rejets"][k] = infos["rejets"].get(k, 0) + v
+    ecrire(sortie, trades, infos)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -250,7 +312,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--minutes", type=float, default=130, help="temps donné à l'analyse (on ne lance plus d'actif après)")
     p.add_argument("--symboles", help="liste séparée par des virgules ; défaut : tout l'univers")
     p.add_argument("--graine", type=int, default=19122026)
+    p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
+    p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
     args = p.parse_args(argv)
+    if args.fusionner:
+        fusionner(args.fusionner, args.sortie)
+        print(open(os.path.join(args.sortie, "resume.md")).read())
+        return 0
     os.makedirs(args.sortie, exist_ok=True)
     debut = time.monotonic()
     maintenant = pd.Timestamp.now(tz="UTC").floor("min")
@@ -262,8 +330,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         actions = sr.univers_actions()
         actions += [s for s in sr.univers_europe_us() if s not in actions]
         cryptos = sr.univers_crypto()
-    actifs = sr.charger_actifs(actions, cryptos, maintenant)
-    random.Random(args.graine).shuffle(actifs)
+    if args.tranche:
+        i, n = (int(x) for x in args.tranche.split("/"))
+        ordre = actions + cryptos
+        random.Random(args.graine).shuffle(ordre)
+        ordre = ordre[i - 1::n]
+        actions, cryptos = [s for s in actions if s in ordre], [s for s in cryptos if s in ordre]
+        rang = {s: k for k, s in enumerate(ordre)}
+        actifs = sorted(sr.charger_actifs(actions, cryptos, maintenant), key=lambda a: rang[a.symbole])
+    else:
+        actifs = sr.charger_actifs(actions, cryptos, maintenant)
+        random.Random(args.graine).shuffle(actifs)
     print(f"{len(actifs)} actifs chargés ({time.monotonic() - debut:.0f} s)", flush=True)
     trades: list[dict] = []
     rejets: dict = {}

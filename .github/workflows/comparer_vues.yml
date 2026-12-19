@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   comparer:
+    if: inputs.essai != 'rr'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -42,12 +43,7 @@ jobs:
 
       - name: Comparaison
         working-directory: scanner
-        run: |
-          if [ "$ESSAI" = rr ]; then
-            python backtest_rr.py --sortie ../outputs/comparaison --minutes 125
-          else
-            python comparer_vues.py --essai "${ESSAI:-retour}" --sortie ../outputs/comparaison
-          fi
+        run: python comparer_vues.py --essai "${ESSAI:-retour}" --sortie ../outputs/comparaison
 
       - name: Résumé
         if: always()
@@ -58,4 +54,45 @@ jobs:
         with:
           name: comparaison-vues
           path: outputs/comparaison/
+          if-no-files-found: ignore
+
+  # Backtest R:R sur tout l'univers (19/12/2026) : 4 passages en parallèle, un actif sur 4 chacun ; les 4
+  # dossiers se rassemblent avec « python scanner/backtest_rr.py --fusionner d1 d2 d3 d4 --sortie fusion ».
+  rr:
+    if: inputs.essai == 'rr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        tranche: [1, 2, 3, 4]
+    env:
+      ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+      ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Dépendances
+        run: pip install -q -r requirements.txt
+
+      - name: Backtest
+        working-directory: scanner
+        run: python backtest_rr.py --sortie ../outputs/rr --minutes 320 --tranche ${{ matrix.tranche }}/4
+
+      - name: Résumé
+        if: always()
+        run: cat outputs/rr/resume.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rr-tranche-${{ matrix.tranche }}
+          path: outputs/rr/
           if-no-files-found: ignore
