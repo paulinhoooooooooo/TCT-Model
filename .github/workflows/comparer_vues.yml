@@ -27,6 +27,10 @@ on:
         description: "Essai complements : numéro du passage rr dont on reprend les trades"
         type: string
         default: ""
+      deux_bougies:
+        description: "Essai rr : règle des 2 bougies (retour au 0,5 et 3e touche tracés par le Zig Zag)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -99,11 +103,12 @@ jobs:
         working-directory: scanner
         env:
           SYMBOLES: ${{ inputs.symboles }}
+          REGLE: ${{ inputs.deux_bougies && '--deux-bougies' || '' }}
         run: |
           if [ -n "$SYMBOLES" ]; then
-            python backtest_rr.py --sortie ../outputs/rr --minutes 320 --symboles "$SYMBOLES"
+            python backtest_rr.py --sortie ../outputs/rr --minutes 320 --symboles "$SYMBOLES" $REGLE
           else
-            python backtest_rr.py --sortie ../outputs/rr --minutes 320 --tranche ${{ matrix.tranche }}/4 --cadence 1.3
+            python backtest_rr.py --sortie ../outputs/rr --minutes 320 --tranche ${{ matrix.tranche }}/4 --cadence 1.3 $REGLE
           fi
 
       - name: Résumé

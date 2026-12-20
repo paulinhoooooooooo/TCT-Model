@@ -474,3 +474,28 @@ def test_bos_premier_passage_en_haut_au_dessus_du_sommet_d_avant_le_bas():
     assert mr.bos_du_range(apres, piv_78, plus_tard, np.minimum(low, 73.0), "bas") == 19
     # le prix ne repasse jamais 80 (cas de KEYS et GOOG en novembre 2026) : pas de BOS
     assert mr.bos_du_range(apres, piv_78, np.minimum(high, 78.0), np.minimum(low, 73.0), "bas") is None
+
+
+def test_regle_des_2_bougies_retour_au_0_5(monkeypatch):
+    # essai du 20/12/2026 : le retour au 0,5 doit être tracé par le Zig Zag (point de la 2e touche validé)
+    base = BAISSE + HAUSSE + REPLI + TOUCHE2                       # 2e touche en haut à la dernière bougie
+    un_seul = base + [109, 112, 115]                               # une seule bougie rouge jusqu'au 0,5
+    rng = mr.detecter_ranges(barres(un_seul), mouvement_min=None)[0]
+    assert rng.cotes["haut"].alerte == len(base)                   # règle actuelle : la mèche suffit
+    monkeypatch.setattr(mr, "DEUX_BOUGIES", True)
+    rng = mr.detecter_ranges(barres(un_seul), mouvement_min=None)[0]
+    assert rng.cotes["haut"].touches == 2 and rng.cotes["haut"].alerte is None
+    rng = mr.detecter_ranges(barres(base + RETOUR), mouvement_min=None)[0]
+    assert rng.cotes["haut"].alerte == len(base + RETOUR) - 1      # 2 bougies rouges : le sommet est validé
+
+
+def test_regle_des_2_bougies_3e_touche(monkeypatch):
+    base = BAISSE + HAUSSE + REPLI + TOUCHE2 + RETOUR              # alerte en haut à la dernière bougie
+    d_un_coup = base + [121.5, 118, 114]                           # une seule bougie verte jusqu'au haut
+    deux = base + [113, 117, 121, 122, 118, 114, 110]              # 2 bougies vertes : le creux est validé
+    assert mr.detecter_ranges(barres(d_un_coup), mouvement_min=None)[0].cotes["haut"].complet == len(base)
+    monkeypatch.setattr(mr, "DEUX_BOUGIES", True)
+    haut = mr.detecter_ranges(barres(d_un_coup), mouvement_min=None)[0].cotes["haut"]
+    assert haut.alerte == len(base) - 1 and haut.touches == 2 and haut.complet is None
+    haut = mr.detecter_ranges(barres(deux), mouvement_min=None)[0].cotes["haut"]
+    assert haut.touches == 3 and haut.complet == len(base) + 2    # même bougie que la règle actuelle

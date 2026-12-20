@@ -77,6 +77,12 @@ EXTENSION = 0.3          # niveaux -0,3 et 1,3
 # --essai retour, 535 actifs) : 13 540 3e touches à l'heure au lieu de 10 920, gain moyen +0,37 R au lieu
 # de +0,34 R (objectif : l'autre côté du range).
 RETOUR_PAR_MECHE = True
+# Règle des 2 bougies (essai du 20/12/2026, backtest seulement : le scanner ne l'utilise pas) : le modèle doit être
+# tracé par le Zig Zag « 2 bougies ». Après la 2e touche, le retour au 0,5 ne compte qu'une fois le point de la
+# 2e touche validé par le Zig Zag (2 bougies de hausse de suite pour une accumulation), et si la jambe qui en part
+# atteint le 0,5. La 3e touche ne compte que si la jambe qui descend dans la zone est validée par le Zig Zag
+# (son sommet suivi de 2 bougies de baisse de suite) : une seule bougie qui plonge dans la zone ne suffit pas.
+DEUX_BOUGIES = False
 MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture ou clôture) sort de la déviation
 LIMITE_LIQUIDITE = 0.25  # le niveau de liquidité doit être entre 0 et 0,25 (ou 0,75 et 1)
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
@@ -195,6 +201,7 @@ class Cote:
     alerte: Optional[int] = None           # bougie du retour au milieu qui suit la 2e touche
     complet: Optional[int] = None          # bougie de la 3e touche : modèle complet de ce côté
     seuil: Optional[Seuil] = None
+    point2: Optional[int] = None           # règle des 2 bougies : bougie du point du Zig Zag de la 2e touche
 
 
 @dataclass
@@ -530,6 +537,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     sait pas, pas compté)."""
     if retour_meche is None:
         retour_meche = RETOUR_PAR_MECHE
+    deux_bougies = DEUX_BOUGIES and pivots is not None
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
     for k in COTES:
@@ -632,7 +640,8 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                     a_recalculer[k] = True
                     ev.append({"type": "decalage", "barre": i, "cote": k, "prix": prix})
                     if retour_meche and cotes[k].complet is None:
-                        if not cotes[k].arme and revenu(k, j, i, (haut + bas) / 2):
+                        if (not cotes[k].arme and not (deux_bougies and cotes[k].touches == 2)
+                                and revenu(k, j, i, (haut + bas) / 2)):
                             armer(k, i)           # retour au 0,5 du range décalé, avant sa validation
                         elif cotes[k].arme and recalcul is not None:
                             # déjà revenu au 0,5 (mesuré sur le range décalé) : zone et liquidité du nouvel extrême
@@ -647,6 +656,21 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
             prov = provisoire(k)
             mid_k = mid if prov is None else ((prov + bas) / 2 if k == "haut" else (haut + prov) / 2)
             extreme = haut if k == "haut" else bas
+            if deux_bougies and s.touches == 2:
+                if _deux_bougies(k, s, i, mid_k, mid, extreme, points, pivots, h, l, ordre):
+                    if s.arme:
+                        s.touches += 1
+                        s.arme = False
+                        s.barres_touches.append(i)
+                        ev.append({"type": "touche", "barre": i, "cote": k, "n": s.touches})
+                        s.complet = i
+                        ev.append({"type": "modele_complet", "barre": i, "cote": k})
+                        if all(cotes[x].complet is not None for x in COTES):
+                            mort, sens = i, "modèles complets"
+                            break
+                    else:
+                        armer(k, i)
+                continue
             if s.arme:
                 if s.touches == 1:
                     # 2e touche : au même prix que la 1re ou au-delà (plus haute en haut, plus basse en bas),
@@ -666,7 +690,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                         if all(cotes[x].complet is not None for x in COTES):
                             mort, sens = i, "modèles complets"
                             break
-                    elif retour_meche:
+                    elif retour_meche and not deux_bougies:
                         prov = provisoire(k)
                         m = mid if prov is None else ((prov + bas) / 2 if k == "haut" else (haut + prov) / 2)
                         if revenu(k, i, i, m):
@@ -678,6 +702,39 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     rng.haut, rng.bas, rng.mort, rng.sens_mort = haut, bas, mort, sens
     rng.barre_haut, rng.barre_bas = barre_extreme["haut"], barre_extreme["bas"]
     rng.cotes, rng.evenements = cotes, ev
+
+
+def _deux_bougies(k: str, s: Cote, i: int, mid_k: float, mid: float, extreme: float, points: dict, pivots: list,
+                  h: np.ndarray, l: np.ndarray, ordre: Optional[Callable] = None) -> bool:
+    """Règle des 2 bougies (DEUX_BOUGIES), côté k après sa 2e touche, à la bougie i. Pas encore revenu au 0,5 :
+    vrai si le point du Zig Zag de la 2e touche (creux pour le bas) est validé à la bougie i au plus tard (2 bougies
+    de hausse de suite) et si le prix a atteint le 0,5 depuis ce point. Revenu au 0,5 : vrai si le dernier sommet
+    du Zig Zag validé depuis (2 bougies de baisse de suite) est suivi d'une bougie qui atteint la zone (ou la
+    liquidité, ou le bas) : la jambe qui touche la zone est tracée par le Zig Zag."""
+    autre = "bas" if k == "haut" else "haut"
+    h, l = np.asarray(h, float), np.asarray(l, float)
+    if not s.arme:
+        p = next((q for q in points[k] if q.barre >= s.barres_touches[1] and q.confirme <= i), None)
+        if p is None:
+            return False
+        seg = l[p.barre + 1:i + 1] <= mid_k if k == "haut" else h[p.barre + 1:i + 1] >= mid_k
+        meme = (ordre is not None and (l[p.barre] <= mid_k if k == "haut" else h[p.barre] >= mid_k)
+                and bool(ordre(k, p.barre, mid_k)))
+        if seg.any() or meme:
+            s.point2 = p.barre
+            return True
+        return False
+    cible = s.seuil.prix(k, extreme, mid) if s.seuil else extreme
+    depuis = s.point2 if s.point2 is not None else s.barres_touches[1]
+    q = None
+    for x in pivots:                                 # dernier point validé du Zig Zag depuis la 2e touche
+        if x.barre > depuis and x.confirme <= i and (q is None or x.confirme >= q.confirme):
+            q = x
+    if q is None or q.type != autre:                 # le Zig Zag doit être dans la jambe vers la zone
+        return False
+    debut = max(q.barre + 1, s.alerte if s.alerte is not None else 0)
+    seg = h[debut:i + 1] >= cible if k == "haut" else l[debut:i + 1] <= cible
+    return bool(seg.any())
 
 
 # =============================================================================

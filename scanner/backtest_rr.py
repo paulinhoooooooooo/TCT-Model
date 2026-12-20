@@ -30,6 +30,10 @@ Les actifs sont pris au hasard (graine fixe) jusqu'à la fin du temps donné (--
 un actif sur n est analysé (le i-e, puis le (i+n)-e…) : n passages en parallèle couvrent tout l'univers, et
 --fusionner rassemble leurs dossiers en un seul résumé.
 
+Règle des 2 bougies (essai du 20/12/2026, --deux-bougies) : le modèle doit être tracé par le Zig Zag : retour au
+0,5 seulement une fois le point de la 2e touche validé (2 bougies de hausse de suite pour une accumulation), 3e touche
+seulement si la jambe qui descend dans la zone est validée (2 bougies de baisse de suite) : modeles_range.DEUX_BOUGIES.
+
 Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/comparaison --minutes 130
 """
 
@@ -49,6 +53,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+import modeles_range as mr
 import scanner_ranges as sr
 import taille_position as tp
 
@@ -276,7 +281,8 @@ def gestion_du_risque(trades: pd.DataFrame, p: tp.Parametres = tp.PARAMS) -> tup
 def resume(trades: pd.DataFrame, infos: dict) -> str:
     entete = ("| Trades | Nombre | Terminés | Réussite | Moyenne par trade | Moyenne (entrée réelle) | Total |\n"
               "|---|---|---|---|---|---|---|")
-    lignes = [f"# Backtest R:R ({infos['date']})", "",
+    regle = " — règle des 2 bougies (modèle tracé par le Zig Zag)" if infos.get("deux_bougies") else ""
+    lignes = [f"# Backtest R:R ({infos['date']}){regle}", "",
               f"{infos['actifs']} actifs analysés sur {infos['univers']} (au hasard), {ANNEES} ans d'historique, "
               f"{infos['minutes']:.0f} min. {len(trades)} trades (doublons retirés : même actif, même BOS, même stop, "
               f"même objectif). Échecs : {infos['echecs']}.", "",
@@ -356,6 +362,7 @@ def fusionner(dossiers: list[str], sortie: str) -> None:
         for k in ("actifs", "univers", "echecs"):
             infos[k] += i[k]
         infos["minutes"] = max(infos["minutes"], i["minutes"])
+        infos["deux_bougies"] = infos.get("deux_bougies", False) or bool(i.get("deux_bougies"))
         for k, v in i["rejets"].items():
             infos["rejets"][k] = infos["rejets"].get(k, 0) + v
     ecrire(sortie, trades, infos)
@@ -371,7 +378,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                    help="secondes entre deux requêtes Alpaca (0,32 seul ; plus lent quand plusieurs passages tournent)")
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
+    p.add_argument("--deux-bougies", action="store_true",
+                   help="règle des 2 bougies : retour au 0,5 et 3e touche tracés par le Zig Zag (essai du 20/12/2026)")
     args = p.parse_args(argv)
+    mr.DEUX_BOUGIES = args.deux_bougies
     if args.cadence:
         sr.CADENCE.intervalle = args.cadence
     if args.fusionner:
@@ -430,13 +440,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                     print(f"{faits} actifs, {len(trades)} trades ({time.monotonic() - debut:.0f} s)", flush=True)
                     ecrire(args.sortie, trades, {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits,
                                                  "univers": len(actifs), "minutes": (time.monotonic() - debut) / 60,
-                                                 "echecs": len(echecs), "rejets": rejets})
+                                                 "echecs": len(echecs), "rejets": rejets,
+                                                 "deux_bougies": args.deux_bougies})
                 if time.monotonic() - debut < args.minutes * 60:
                     nxt = next(file, None)
                     if nxt is not None:
                         en_cours[ex.submit(analyser, nxt, limite)] = nxt
     infos = {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits, "univers": len(actifs),
-             "minutes": (time.monotonic() - debut) / 60, "echecs": len(echecs), "rejets": rejets}
+             "minutes": (time.monotonic() - debut) / 60, "echecs": len(echecs), "rejets": rejets,
+             "deux_bougies": args.deux_bougies}
     ecrire(args.sortie, trades, infos)
     print(open(os.path.join(args.sortie, "resume.md")).read())
     return 0
