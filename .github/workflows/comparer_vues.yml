@@ -64,7 +64,8 @@ jobs:
           path: outputs/comparaison/
           if-no-files-found: ignore
 
-  # Backtest R:R sur tout l'univers (19/12/2026) : 4 passages en parallèle, un actif sur 4 chacun ; les 4
+  # Backtest R:R sur tout l'univers (19/12/2026) : 4 passages en parallèle, un actif sur 4 chacun (une requête
+  # Alpaca toutes les 1,3 s chacun : 4 × 46 = 185 par minute, sous la limite de 200 du compte) ; les 4
   # dossiers se rassemblent avec « python scanner/backtest_rr.py --fusionner d1 d2 d3 d4 --sortie fusion ».
   rr:
     if: inputs.essai == 'rr'
@@ -98,7 +99,7 @@ jobs:
           if [ -n "$SYMBOLES" ]; then
             python backtest_rr.py --sortie ../outputs/rr --minutes 320 --symboles "$SYMBOLES"
           else
-            python backtest_rr.py --sortie ../outputs/rr --minutes 320 --tranche ${{ matrix.tranche }}/4
+            python backtest_rr.py --sortie ../outputs/rr --minutes 320 --tranche ${{ matrix.tranche }}/4 --cadence 1.3
           fi
 
       - name: Résumé

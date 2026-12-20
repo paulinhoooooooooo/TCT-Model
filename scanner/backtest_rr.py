@@ -19,6 +19,10 @@ accumulations et distributions pour les cryptos.
 Suite sur les bougies D : objectif atteint (gagné) ou stop touché (perdu) en premier ; une bougie qui fait les
 deux compte comme perdue ; le jour de la cassure, seul l'objectif compte. Sans frais.
 
+Argent (20/12/2026) : taille des positions par scanner/taille_position.py, en risque fixe (1 % du capital,
+frais 1,14 $ par ordre, sans levier ; sortie à l'ouverture en cas de gap au-delà du stop), comparé au
+montant fixe d'avant ; journal trade par trade dans journal_trades.csv.
+
 Où mettre le stop (essai du 19/12/2026) : les mêmes trades sont aussi suivis avec le stop sous le 2e point, puis
 sous le 3e point (au lieu du plus bas des deux).
 
@@ -32,6 +36,7 @@ Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import random
@@ -45,6 +50,7 @@ import numpy as np
 import pandas as pd
 
 import scanner_ranges as sr
+import taille_position as tp
 
 ANNEES = 2
 TRANCHES = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, np.inf)]
@@ -54,17 +60,19 @@ def _jours_locaux(df: pd.DataFrame, crypto: bool) -> pd.Series:
     return pd.to_datetime(df["start"]).dt.tz_convert("UTC" if crypto else sr.NY).dt.normalize().dt.tz_localize(None)
 
 
-def _suite(long: bool, k0: int, h: np.ndarray, l: np.ndarray, stop: float, cible: float) -> tuple[str, Optional[int]]:
+def _suite(long: bool, k0: int, o: np.ndarray, h: np.ndarray, l: np.ndarray, stop: float,
+           cible: float) -> tuple[str, Optional[int], float]:
     """Issue après la cassure (bougie D k0) : objectif ou stop en premier ; les deux dans la même bougie = perdu ;
-    le jour de la cassure, seul l'objectif compte."""
+    le jour de la cassure, seul l'objectif compte. Prix de sortie : l'objectif, ou le stop ; si la bougie s'ouvre
+    déjà au-delà du stop (gap), la sortie se fait à l'ouverture (20/12/2026)."""
     if (long and h[k0] >= cible) or (not long and l[k0] <= cible):
-        return "gagné", k0
+        return "gagné", k0, cible
     for k in range(k0 + 1, len(h)):
         if l[k] < stop if long else h[k] > stop:
-            return "perdu", k
+            return "perdu", k, (min(o[k], stop) if long else max(o[k], stop))
         if h[k] >= cible if long else l[k] <= cible:
-            return "gagné", k
-    return "en cours", None
+            return "gagné", k, cible
+    return "en cours", None, np.nan
 
 
 def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dict], dict]:
@@ -137,14 +145,15 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
         for suffixe, sl in (("", stop), ("_2e", p2), ("_3e", p3)):
             if (long and not sl < entree) or (not long and not sl > entree):
                 t.update({f"stop{suffixe}": sl, f"rr{suffixe}": np.nan, f"issue{suffixe}": "stop au-delà de l'entrée",
-                          f"r{suffixe}": np.nan, f"risque{suffixe}": np.nan, f"jours{suffixe}": np.nan})
+                          f"r{suffixe}": np.nan, f"risque{suffixe}": np.nan, f"jours{suffixe}": np.nan,
+                          f"sortie{suffixe}": np.nan})
                 if suffixe == "":
                     t.update({"rr_reel": np.nan, "r_reel": np.nan})
                 continue
             rr = (cible - bos) / (bos - sl) if long else (bos - cible) / (sl - bos)
             rr_reel = (cible - entree) / (entree - sl) if long else (entree - cible) / (sl - entree)
-            issue, fin = _suite(long, k0, h, l, sl, cible)
-            t.update({f"stop{suffixe}": sl, f"rr{suffixe}": rr, f"issue{suffixe}": issue,
+            issue, fin, prix_sortie = _suite(long, k0, o, h, l, sl, cible)
+            t.update({f"stop{suffixe}": sl, f"rr{suffixe}": rr, f"issue{suffixe}": issue, f"sortie{suffixe}": prix_sortie,
                       f"risque{suffixe}": abs(bos / sl - 1),
                       f"jours{suffixe}": (fin - k0) if fin is not None else np.nan,
                       f"r{suffixe}": (rr if issue == "gagné" else -1.0 if issue == "perdu" else np.nan)})
@@ -181,35 +190,85 @@ def _ligne(nom: str, t: pd.DataFrame) -> str:
             f"| {fini.r.sum():+.1f} R |")
 
 
-def simulation_capital(trades: pd.DataFrame, mise: float = 100.0, plafond: float = 1000.0) -> dict:
-    """100 € par trade, au plus `plafond` engagés : trades pris dans l'ordre de leur cassure (le meilleur R:R
-    d'abord le même jour) ; une place se libère le jour de la sortie (jours D ouvrés pour les actions, jours
-    pour les cryptos) ; un trade en cours garde sa place jusqu'au bout."""
-    t = trades.assign(casse=pd.to_datetime(trades.casse)).sort_values(["casse", "rr"], ascending=[True, False])
-    places, ouverts, pris = int(plafond // mise), [], []
-    sautes = 0
-    for r in t.itertuples():
-        ouverts = [f for f in ouverts if f > r.casse]
-        if len(ouverts) >= places:
-            sautes += 1
+VARIANTES_STOP = (("", "stop actuel (le plus bas du 2e et du 3e point)"), ("_2e", "stop sous le 2e point"),
+                  ("_3e", "stop sous le 3e point"))
+SEUILS_ARGENT = (2, 2.5, 3, 4, 5)
+
+
+def _annees(trades: pd.DataFrame) -> float:
+    c = pd.to_datetime(trades["casse"])
+    return max((c.max() - c.min()).days / 365.25, 1 / 12)
+
+
+def _n(x: float, d: int = 0, signe: bool = False) -> str:
+    """Nombre à la française : espace pour les milliers, virgule décimale."""
+    t = f"{x:{'+' if signe else ''},.{d}f}"
+    return t.replace(",", " ").replace(".", ",")
+
+
+def _eur(x: float) -> str:
+    return f"{_n(x, 0, True)} $"
+
+
+def gestion_du_risque(trades: pd.DataFrame, p: tp.Parametres = tp.PARAMS) -> tuple[list[str], pd.DataFrame]:
+    """Sections du résumé sur l'argent (risque fixe, puis montant fixe pour comparer) et journal des trades."""
+    annees = _annees(trades)
+    avec_gaps = "sortie" in trades and trades["sortie"].notna().any()
+    fixe = dataclasses.replace(p, sizing_mode="montant_fixe")
+    lignes = ["", f"## Gestion du risque : risque fixe de {p.risque_pct:.0%} par trade", "",
+              f"Capital de départ {_n(p.capital_initial)} $, recalculé après chaque trade fermé ; frais "
+              f"{_n(p.frais_fixes_par_ordre, 2)} $ à l'achat et à la vente{f' + {p.frais_pct:.2%} par côté' if p.frais_pct else ''} ; "
+              f"levier max {p.levier_max:g} ; actions en nombre entier, cryptos en fractions. Le total investi des "
+              "trades ouverts ne dépasse jamais le capital : s'il manque de la place, la position est réduite "
+              "(« réduits ») ou le trade sauté. "
+              + ("Gaps comptés : si le jour s'ouvre déjà au-delà du stop, sortie à l'ouverture."
+                 if avec_gaps else "**Sans les gaps** (ce passage n'a pas gardé le prix d'ouverture du jour de sortie) : "
+                 "sortie toujours au stop exact.")
+              + f" Période : {_n(annees, 1)} ans.", ""]
+    journaux = []
+    for suffixe, nom in VARIANTES_STOP:
+        if f"issue{suffixe}" not in trades:
             continue
-        if r.issue == "en cours":
-            fin = pd.Timestamp.max
-        else:
-            fin = r.casse + (pd.Timedelta(days=int(r.jours)) if r.classe == "crypto" else pd.offsets.BDay(int(r.jours)))
-        ouverts.append(fin)
-        pris.append(r)
-    p = pd.DataFrame(pris)
-    if p.empty:
-        return {"pris": 0, "sautes": sautes, "termines": 0, "gagnes": 0, "perdus": 0, "gain_moyen": np.nan,
-                "perte_moyenne": np.nan, "total": 0.0}
-    f = p[p.issue != "en cours"]
-    sortie = np.where(f.issue == "gagné", f.cible, f.stop)
-    eur = mise * np.where(f.cote == "bas", sortie / f.entree - 1, 1 - sortie / f.entree)
-    g = f.issue.to_numpy() == "gagné"
-    return {"pris": len(p), "sautes": sautes, "termines": len(f), "gagnes": int(g.sum()), "perdus": int((~g).sum()),
-            "gain_moyen": float(eur[g].mean()) if g.any() else np.nan,
-            "perte_moyenne": float(eur[~g].mean()) if (~g).any() else np.nan, "total": float(eur.sum())}
+        lignes += [f"### {nom[0].upper() + nom[1:]}", "",
+                   "| Filtre | Pris | Réduits | Sautés | Gagnés / perdus | Réussite | Capital final | Gain | Par an "
+                   "| Pire baisse | Pire trade |",
+                   "|---|---|---|---|---|---|---|---|---|---|---|"]
+        for seuil in SEUILS_ARGENT:
+            choix = trades[trades[f"rr{suffixe}"] >= seuil]
+            st, j = tp.simuler(choix, suffixe, p)
+            if seuil in (2, 3):
+                journaux.append(j.assign(stop_variante=nom, filtre=f"R:R >= {seuil:g}", mode="risque_fixe"))
+            fini = st["gagnes"] + st["perdus"]
+            par_an = (st["final"] / p.capital_initial) ** (1 / annees) - 1 if st["final"] > 0 else -1.0
+            pire = (f"{_eur(st['pire_trade'])} ({st['pire_trade_r']:+.1f} R)" if np.isfinite(st["pire_trade"]) else "–")
+            lignes.append(f"| R:R ≥ {seuil:g} | {st['pris']} | {st['reduits']} | {st['sautes']} | {st['gagnes']} / "
+                          f"{st['perdus']} | {st['gagnes'] / fini if fini else 0:.0%} | "
+                          f"{_n(st['final'])} $ | {_eur(st['total'])} ({st['pct']:+.0%}) | {par_an:+.0%} | "
+                          f"−{st['pire_baisse']:.0%} | {pire} |")
+        if avec_gaps:
+            v = trades[(trades[f"issue{suffixe}"] == "perdu") & trades[f"sortie{suffixe}"].notna()]
+            longs = v["cote"] == "bas"
+            g = v[(longs & (v[f"sortie{suffixe}"] < v[f"stop{suffixe}"]))
+                  | (~longs & (v[f"sortie{suffixe}"] > v[f"stop{suffixe}"]))]
+            if len(v):
+                r = ((g[f"sortie{suffixe}"] - g["entree"]) / (g["entree"] - g[f"stop{suffixe}"])).abs()
+                lignes += ["", f"Pertes avec gap (tous les trades de cette ligne de stop) : {len(g)} sur {len(v)}"
+                           + (f", en moyenne −{r.mean():.2f} R au lieu de −1 R (pire −{r.max():.1f} R)." if len(g) else ".")]
+        lignes.append("")
+    lignes += [f"## Pour comparer : montant fixe ({_n(fixe.mise_fixe)} $ par trade, {_n(fixe.plafond_fixe)} $ au "
+               "maximum engagés), mêmes frais et mêmes sorties", "",
+               "Comme le calcul « 100 € par trade, 1 000 € au maximum » d'avant (fractions d'action), mais avec les "
+               "frais et les gaps. Le capital ne se recalcule pas : « par an » = gain ÷ plafond ÷ années.", "",
+               "| Stop | Filtre | Pris | Sautés | Gagnés / perdus | Gain | Par an |", "|---|---|---|---|---|---|---|"]
+    for suffixe, nom in VARIANTES_STOP:
+        if f"issue{suffixe}" not in trades:
+            continue
+        for seuil in (2, 3):
+            st, j = tp.simuler(trades[trades[f"rr{suffixe}"] >= seuil], suffixe, fixe)
+            journaux.append(j.assign(stop_variante=nom, filtre=f"R:R >= {seuil:g}", mode="montant_fixe"))
+            lignes.append(f"| {nom} | R:R ≥ {seuil:g} | {st['pris']} | {st['sautes']} | {st['gagnes']} / {st['perdus']} "
+                          f"| {_eur(st['total'])} ({st['pct']:+.0%}) | {st['pct'] / annees:+.0%} |")
+    return lignes, pd.concat(journaux, ignore_index=True) if journaux else pd.DataFrame()
 
 
 def resume(trades: pd.DataFrame, infos: dict) -> str:
@@ -254,15 +313,7 @@ def resume(trades: pd.DataFrame, infos: dict) -> str:
             ((trades.cote == "bas") & (trades.p3 < trades.p2) | (trades.cote == "haut") & (trades.p3 > trades.p2)).sum())
         lignes += ["", f"3e point au-delà du 2e (plus bas pour un achat) : {n_bas} trades ; au même prix : {n_egal}. "
                    "Un stop « au-delà de l'entrée » (point au-dessus du BOS pour un achat) ne compte pas dans sa ligne."]
-    lignes += ["", "## 100 € par trade, 1 000 € au maximum (10 trades ouverts à la fois)", "",
-               "Un trade qui arrive quand 10 trades sont déjà ouverts est sauté ; le même jour, le meilleur R:R passe "
-               "en premier. Gain en euros avec l'entrée réelle, sans frais.", "",
-               "| Filtre | Pris | Sautés | Terminés | Gagnés | Perdus | Gain moyen gagné | Perte moyenne | Total |",
-               "|---|---|---|---|---|---|---|---|---|"]
-    for s in (2, 2.5, 3, 4, 5):
-        c = simulation_capital(trades[trades.rr >= s])
-        lignes.append(f"| R:R ≥ {s:g} | {c['pris']} | {c['sautes']} | {c['termines']} | {c['gagnes']} | "
-                      f"{c['perdus']} | {c['gain_moyen']:+.2f} € | {c['perte_moyenne']:+.2f} € | {c['total']:+.0f} € |")
+    lignes += gestion_du_risque(trades)[0]
     lignes += ["", "## Actions / cryptos", "", entete]
     for c in ("action", "crypto"):
         for s in (2, 3):
@@ -284,6 +335,8 @@ def ecrire(sortie: str, trades: list[dict], infos: dict) -> None:
         t = t.drop_duplicates(subset=["actif", "cote", "bos", "p2", "p3", "cible", "casse"]).reset_index(drop=True)
     t.to_csv(os.path.join(sortie, "trades_rr.csv"), index=False)
     texte = resume(t, infos) if not t.empty else "# Backtest R:R : aucun trade"
+    if not t.empty:
+        gestion_du_risque(t)[1].to_csv(os.path.join(sortie, "journal_trades.csv"), index=False)
     open(os.path.join(sortie, "resume.md"), "w").write(texte + "\n")
     with open(os.path.join(sortie, "infos.json"), "w") as f:
         json.dump(infos, f)
@@ -312,9 +365,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--minutes", type=float, default=130, help="temps donné à l'analyse (on ne lance plus d'actif après)")
     p.add_argument("--symboles", help="liste séparée par des virgules ; défaut : tout l'univers")
     p.add_argument("--graine", type=int, default=19122026)
+    p.add_argument("--cadence", type=float, default=None,
+                   help="secondes entre deux requêtes Alpaca (0,32 seul ; plus lent quand plusieurs passages tournent)")
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
     args = p.parse_args(argv)
+    if args.cadence:
+        sr.CADENCE.intervalle = args.cadence
     if args.fusionner:
         fusionner(args.fusionner, args.sortie)
         print(open(os.path.join(args.sortie, "resume.md")).read())
