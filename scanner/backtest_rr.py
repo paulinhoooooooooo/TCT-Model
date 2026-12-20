@@ -218,7 +218,9 @@ def gestion_du_risque(trades: pd.DataFrame, p: tp.Parametres = tp.PARAMS) -> tup
     lignes = ["", f"## Gestion du risque : risque fixe de {p.risque_pct:.0%} par trade", "",
               f"Capital de départ {_n(p.capital_initial)} $, recalculé après chaque trade fermé ; frais "
               f"{_n(p.frais_fixes_par_ordre, 2)} $ à l'achat et à la vente{f' + {p.frais_pct:.2%} par côté' if p.frais_pct else ''} ; "
-              f"levier max {p.levier_max:g} ; actions en nombre entier, cryptos en fractions. Le total investi des "
+              f"levier max {p.levier_max:g} ; "
+              f"{'actions et cryptos en fractions' if p.fractions_autorisees else 'actions en nombre entier, cryptos en fractions'}. "
+              "Le total investi des "
               "trades ouverts ne dépasse jamais le capital : s'il manque de la place, la position est réduite "
               "(« réduits ») ou le trade sauté. "
               + ("Gaps comptés : si le jour s'ouvre déjà au-delà du stop, sortie à l'ouverture."

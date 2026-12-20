@@ -13,7 +13,7 @@ on:
       essai:
         description: "Essai à lancer"
         type: choice
-        options: [retour, vues, note, rr]
+        options: [retour, vues, note, rr, complements]
         default: retour
       tranches:
         description: "Essai rr : passages à lancer, sur 4 (ex. « 1 » pour relancer le premier seul)"
@@ -23,13 +23,17 @@ on:
         description: "Essai rr : seulement ces actifs (séparés par des virgules), sans découpage en tranches"
         type: string
         default: ""
+      run_id:
+        description: "Essai complements : numéro du passage rr dont on reprend les trades"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   comparer:
-    if: inputs.essai != 'rr'
+    if: inputs.essai != 'rr' && inputs.essai != 'complements'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -111,4 +115,51 @@ jobs:
         with:
           name: rr-tranche-${{ matrix.tranche }}
           path: outputs/rr/
+          if-no-files-found: ignore
+
+  # Compléments (20/12/2026) : les trades d'un passage rr rejoués au 5 min, toutes séances (Stop Limit autorisé
+  # hors séance ou stop classique) et dates des résultats d'entreprise (SEC) : scanner/backtest_complements.py.
+  complements:
+    if: inputs.essai == 'complements'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+    env:
+      ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+      ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Dépendances
+        run: pip install -q -r requirements.txt
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rr-tranche-*
+          path: dl
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Fusion des passages
+        working-directory: scanner
+        run: python backtest_rr.py --fusionner ../dl/rr-tranche-* --sortie ../outputs/fusion
+
+      - name: Compléments
+        working-directory: scanner
+        run: python backtest_complements.py --trades ../outputs/fusion/trades_rr.csv --sortie ../outputs/complements
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: complements
+          path: outputs/
           if-no-files-found: ignore

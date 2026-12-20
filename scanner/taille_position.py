@@ -41,7 +41,7 @@ class Parametres:
     frais_fixes_par_ordre: float = 1.14      # 1 € à l'achat, 1 € à la vente
     frais_pct: float = 0.0                   # par côté (commission + spread)
     levier_max: float = 1.0                  # 1 = pas de levier
-    fractions_autorisees: bool = False       # actions : nombre entier d'actions si False
+    fractions_autorisees: bool = True        # actions fractionnées (False : nombre entier d'actions)
     fractions_cryptos: bool = True           # cryptos : toujours en fractions (1 BTC dépasse le capital)
     mise_fixe: float = 114.0                 # montant fixe : 100 € ≈ 114 $ par trade
     plafond_fixe: float = 1140.0             # montant fixe : 1 000 € ≈ 1 140 $ engagés au plus
