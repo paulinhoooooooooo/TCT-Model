@@ -45,6 +45,8 @@ class Parametres:
     fractions_cryptos: bool = True           # cryptos : toujours en fractions (1 BTC dépasse le capital)
     mise_fixe: float = 114.0                 # montant fixe : 100 € ≈ 114 $ par trade
     plafond_fixe: float = 1140.0             # montant fixe : 1 000 € ≈ 1 140 $ engagés au plus
+    max_trades_ouverts: Optional[int] = None  # risque fixe : au plus N trades ouverts (None = pas de limite)
+    positions_reduites: bool = True          # False : trade sauté s'il n'y a pas la place d'une position entière
 
 
 PARAMS = Parametres()
@@ -179,9 +181,19 @@ def simuler(trades: pd.DataFrame, suffixe: str = "", p: Parametres = PARAMS) -> 
             tl.investi = tl.quantite * r.entree
             tl.risque_reel = abs(r.entree - stop) * tl.quantite + 2 * p.frais_fixes_par_ordre
         else:
+            if p.max_trades_ouverts is not None and len(ouverts) >= p.max_trades_ouverts:
+                journal.append({**ligne, "pris": False,
+                                "remarque": f"sauté : déjà {p.max_trades_ouverts} trades ouverts"})
+                continue
             fr = p.fractions_cryptos if crypto else p.fractions_autorisees
-            tl = taille_position(capital, r.entree, stop, long, p, disponible=capital * p.levier_max - engage,
-                                 fractions=fr)
+            place = capital * p.levier_max - engage
+            if p.positions_reduites:
+                tl = taille_position(capital, r.entree, stop, long, p, disponible=place, fractions=fr)
+            else:
+                # position entière = celle qu'on prendrait sans autre trade ouvert ; sinon on saute
+                tl = taille_position(capital, r.entree, stop, long, p, fractions=fr)
+                if not tl.refusee and tl.investi > place + _EPS:
+                    tl.refus = "pas la place d'une position entière"
             if tl.refusee:
                 journal.append({**ligne, "pris": False, "risque_vise": tl.risque_vise, "remarque": f"sauté : {tl.refus}"})
                 continue

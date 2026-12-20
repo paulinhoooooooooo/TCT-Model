@@ -105,3 +105,21 @@ def test_simulation_montant_fixe():
     s, j = simuler(t, "", p)
     assert s["pris"] == 2 and s["sautes"] == 1
     assert s["total"] == pytest.approx(114 * (66 / 57 - 1) + 114 * (48 / 50 - 1) - 4 * 1.14, abs=0.01)
+
+
+def test_simulation_max_trades_ouverts_sans_positions_reduites():
+    p = avec(capital_initial=10_000, frais_fixes_par_ordre=0, max_trades_ouverts=2, positions_reduites=False)
+    t = _trades([
+        ("A", "action", "bas", "2026-01-05", 100, 96, 112, 3, "gagné", 10, 112),   # 1 % / 4 % : 2 500 investis
+        ("B", "action", "bas", "2026-01-05", 100, 98, 106, 3, "gagné", 10, 106),   # 1 % / 2 % : 5 000 investis
+        ("C", "action", "bas", "2026-01-06", 100, 96, 108, 2, "perdu", 2, 96),     # déjà 2 trades ouverts
+        ("D", "action", "bas", "2026-01-20", 100, 98, 104, 2, "perdu", 2, 98),     # A et B fermés : pris
+        ("E", "action", "bas", "2026-01-21", 100, 99, 103, 3, "perdu", 2, 99),     # 1 % / 1 % : 10 000, pas la place
+    ])
+    s, j = simuler(t, "", p)
+    j = j.set_index("actif")
+    assert list(j["pris"]) == [True, True, False, True, False]
+    assert j.loc["C", "remarque"] == "sauté : déjà 2 trades ouverts"
+    assert j.loc["E", "remarque"] == "sauté : pas la place d'une position entière"
+    assert s["reduits"] == 0
+    assert j.loc["D", "investi"] == pytest.approx(j.loc["D", "capital_avant"] * 0.01 / 0.02, abs=0.01)
