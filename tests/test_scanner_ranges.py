@@ -536,3 +536,26 @@ def test_notification_meme_3e_touche_une_seule_ligne():
     l1 = corps.split("\n")[1]
     assert l1.startswith("• SMCI (Supermicro) · vue 3D · haut 23/06/26 → bas 23/07/26 (autre début de range : "
                          "sem. 03/02/25 en W)")                   # pas 🆕 : le trade était déjà là hier
+
+
+def test_notification_approche_meme_2e_touche_une_seule_ligne():
+    # PHM du 20/12/2026 : 2 ranges W, même 2e touche (106,91), 3e touche pas encore faite ; on garde celui qui
+    # vise le plus haut (139,55)
+    maintenant = pd.Timestamp("2026-12-20 01:00", tz="UTC")
+    base = {"actif": "PHM", "nom": "PulteGroup", "classe": "action", "ut": "W", "type_range": "baisse",
+            "vivant": True, "taille": 0.3, "haut_touches": 1, "bas_touches": 2, "bas_retour_milieu": True,
+            "haut_retour_milieu": False, "bas_alerte_ts": maintenant, "haut_alerte_ts": None, "bas_note": 4.5,
+            "bas_touche2_prix": 106.91, "bas_touche2_date": "sem. 12/10/26", "cours": 112.0, "bas_cible_3e": 110.5,
+            "bas": 106.91}
+    r1 = dict(base, haut=139.47, range_premier="haut", range_haut_date="sem. 20/04/26", range_bas_date="sem. 18/05/26",
+              debut_impulsion="2026-04-20", fin_impulsion="2026-05-18")
+    r2 = dict(base, haut=139.55, range_premier="bas", range_bas_date="sem. 18/05/26", range_haut_date="sem. 22/06/26",
+              debut_impulsion="2026-05-18", fin_impulsion="2026-06-22")
+    autre = dict(r1, actif="TXT", nom="Textron")                  # autre actif : à part
+    (titre, corps), = sr.messages_version_a(sr.version_a([r1, r2, autre]))
+    assert titre == "Modèles TCT : 2 (dont 2 🆕)"
+    lignes = corps.split("\n")
+    assert lignes[0] == "👀 Zone bientôt touchée (2)"
+    assert lignes[1] == ("• 🆕 PHM (PulteGroup) · vue W · bas sem. 18/05/26 → haut sem. 22/06/26 (autre début de "
+                         "range : sem. 20/04/26) · note 4,5/5")
+    assert lignes[2].startswith("• 🆕 TXT (Textron)") and "(autre" not in lignes[2]

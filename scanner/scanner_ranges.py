@@ -1505,23 +1505,28 @@ def _debut_range(ln: dict) -> str:
     return d if isinstance(d, str) and d else str(ln.get("debut_impulsion") or "")
 
 
-def regrouper_3e_touche(modeles: list[dict]) -> list[tuple[dict, list[dict]]]:
-    """Ranges d'un même actif qui partagent la même 3e touche (même côté, même prix) : un seul trade.
-    On garde celui qui vise le plus loin (gain du BOS à l'autre côté du range), puis le meilleur R:R, puis la
-    meilleure note ; les autres sont rendus à part (20/12/2026). [(gardé, [autres…]), …]"""
+def regrouper_meme_touche(modeles: list[dict], touche: int = 3) -> list[tuple[dict, list[dict]]]:
+    """Ranges d'un même actif qui partagent la même 3e touche (🎯) ou, avant la 3e touche, la même 2e touche
+    (👀) (même côté, même prix) : un seul trade. On garde celui qui vise le plus loin (gain du BOS à l'autre côté
+    du range ; sans BOS, l'autre côté le plus loin), puis le meilleur R:R, puis la meilleure note ; les autres sont
+    rendus à part (20/12/2026). [(gardé, [autres…]), …]"""
     groupes: dict = {}
     for k, ln in enumerate(modeles):
         cote = cote_modele(ln)
         try:
-            p3 = float(ln.get(f"{cote}_touche3_prix"))
+            p = float(ln.get(f"{cote}_touche{touche}_prix"))
         except (TypeError, ValueError):
-            p3 = np.nan
-        cle = (ln["actif"], cote, round(p3, 6)) if not math.isnan(p3) else ("seul", k)
+            p = np.nan
+        cle = (ln["actif"], cote, round(p, 6)) if not math.isnan(p) else ("seul", k)
         groupes.setdefault(cle, []).append(ln)
 
     def score(ln):
         cote = cote_modele(ln)
-        vals = (_gain_du_modele(ln, cote), rr_du_modele(ln, cote), _note(ln, cote))
+        try:
+            loin = float(ln.get("haut")) if cote == "bas" else -float(ln.get("bas"))
+        except (TypeError, ValueError):
+            loin = np.nan
+        vals = (_gain_du_modele(ln, cote), loin, rr_du_modele(ln, cote), _note(ln, cote))
         return tuple(-(v if not math.isnan(v) else -1e9) for v in vals)
 
     out = []
@@ -1554,8 +1559,8 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
                         ("approche", "👀 Zone bientôt touchée")):
         if not etapes.get(cle):
             continue
-        # 🎯 : une ligne par 3e touche (20/12/2026) ; 👀 : pas encore de 3e touche, une ligne par range
-        groupes = regrouper_3e_touche(etapes[cle]) if cle == "zone" else [(ln, []) for ln in etapes[cle]]
+        # une ligne par trade (20/12/2026) : 🎯 même 3e touche ; 👀 (pas encore de 3e touche) même 2e touche
+        groupes = regrouper_meme_touche(etapes[cle], 3 if cle == "zone" else 2)
         lignes.append(f"{entete} ({len(groupes)})")
         for ln, autres in sorted(groupes, key=lambda g: _ordre_note(g[0])):
             cote = cote_modele(ln)
@@ -1569,8 +1574,8 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             f"n'est pas encore cassé ; gardé seulement si le R:R est d'au moins {_rr_txt(RR_MIN)} : entrée au BOS, "
             "stop sous le 2e point (sous le 3e s'il est plus bas), objectif l'autre côté du range. Le BOS doit casser "
             "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite. Une fois "
-            "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche : une seule ligne, "
-            "celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
+            "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche (🎯) ou la même 2e "
+            "touche (👀) : une seule ligne, celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
     if not modeles:
         return _decouper("Modèles TCT : aucun à 4/5 ou plus", [], pied, lien, max_octets)
     k = sum(cle_range(ln) not in veille for ln in modeles)
