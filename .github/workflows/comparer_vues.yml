@@ -155,7 +155,9 @@ jobs:
 
       - name: Compléments
         working-directory: scanner
-        run: python backtest_complements.py --trades ../outputs/fusion/trades_rr.csv --sortie ../outputs/complements
+        env:
+          SYMBOLES: ${{ inputs.symboles }}
+        run: python backtest_complements.py --trades ../outputs/fusion/trades_rr.csv --sortie ../outputs/complements --symboles "$SYMBOLES"
 
       - uses: actions/upload-artifact@v4
         if: always()

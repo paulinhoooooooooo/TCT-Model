@@ -248,6 +248,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--trades", required=True, help="trades_rr.csv d'un passage (fusionné)")
     p.add_argument("--sortie", default="outputs/complements")
     p.add_argument("--rr-min", type=float, default=2.0, help="seulement les trades d'au moins ce R:R (une variante)")
+    p.add_argument("--symboles", default="", help="seulement ces actifs (essai rapide), séparés par des virgules")
     args = p.parse_args(argv)
     os.makedirs(args.sortie, exist_ok=True)
     debut = time.monotonic()
@@ -255,6 +256,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     trades = pd.read_csv(args.trades)
     actions = trades[(trades.classe == "action")
                      & (trades[[f"rr{s}" for s in VARIANTES_STOP]].max(axis=1) >= args.rr_min)].copy()
+    if args.symboles.strip():
+        actions = actions[actions.actif.isin([x.strip().upper() for x in args.symboles.split(",")])]
     print(f"{len(actions)} trades d'actions à rejouer ({actions.actif.nunique()} actifs)", flush=True)
 
     # 1. dates des résultats
