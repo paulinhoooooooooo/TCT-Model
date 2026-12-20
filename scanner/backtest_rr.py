@@ -321,7 +321,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
     os.makedirs(args.sortie, exist_ok=True)
     debut = time.monotonic()
-    maintenant = pd.Timestamp.now(tz="UTC").floor("min")
+    # 20 min de marge : l'offre gratuite d'Alpaca refuse les cours SIP de moins de 15 min (403), ce qui
+    # arrive quand le chargement est court (petit passage, une seule tranche).
+    maintenant = pd.Timestamp.now(tz="UTC").floor("min") - pd.Timedelta(minutes=20)
     limite = maintenant - pd.Timedelta(days=365 * ANNEES)
     if args.symboles:
         demandes = [s.strip().upper() for s in args.symboles.split(",") if s.strip()]

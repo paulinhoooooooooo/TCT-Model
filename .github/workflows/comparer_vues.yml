@@ -19,6 +19,10 @@ on:
         description: "Essai rr : passages à lancer, sur 4 (ex. « 1 » pour relancer le premier seul)"
         type: string
         default: "1,2,3,4"
+      symboles:
+        description: "Essai rr : seulement ces actifs (séparés par des virgules), sans découpage en tranches"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -88,7 +92,14 @@ jobs:
 
       - name: Backtest
         working-directory: scanner
-        run: python backtest_rr.py --sortie ../outputs/rr --minutes 320 --tranche ${{ matrix.tranche }}/4
+        env:
+          SYMBOLES: ${{ inputs.symboles }}
+        run: |
+          if [ -n "$SYMBOLES" ]; then
+            python backtest_rr.py --sortie ../outputs/rr --minutes 320 --symboles "$SYMBOLES"
+          else
+            python backtest_rr.py --sortie ../outputs/rr --minutes 320 --tranche ${{ matrix.tranche }}/4
+          fi
 
       - name: Résumé
         if: always()
