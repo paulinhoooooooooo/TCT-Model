@@ -503,3 +503,36 @@ def test_euro_stoxx_50_par_ses_cotations_de_new_york():
     assert all("/" not in s and "." not in s for s in europe)          # symboles Alpaca
     assert sr.nom("TTE") == "TotalEnergies, Euro Stoxx 50"   # « TTE (TotalEnergies, Euro Stoxx 50) »
     assert not set(europe) & set(pd.read_csv(sr.SP500_SECOURS)["symbole"])   # pas en double avec le S&P 500
+
+
+def test_notification_meme_3e_touche_une_seule_ligne():
+    # SMCI du 20/12/2026 : 3 ranges W, même 3e touche (20,76) et même BOS ; on garde celui qui vise le plus haut
+    maintenant = pd.Timestamp("2026-12-20 01:00", tz="UTC")
+    base = {"actif": "SMCI", "nom": "Supermicro", "classe": "action", "ut": "W", "type_range": "baisse",
+            "vivant": True, "taille": 0.3, "haut_touches": 1, "bas_touches": 3, "bas_retour_milieu": False,
+            "haut_retour_milieu": False, "bas_alerte_ts": maintenant, "haut_alerte_ts": None, "bas_note": 4.5,
+            "bas_touche3_en_cours": True, "bas_touche3_date": "sem. 07/12/26", "bas_touche3_prix": 20.7638,
+            "bas_bos": 26.74, "bas_stop": 19.48, "bas_bos_casse_le": "", "cours": 26.06, "bas": 19.48}
+    r1 = dict(base, haut=66.44, range_premier="bas", range_bas_date="sem. 03/02/25", range_haut_date="sem. 18/02/25",
+              debut_impulsion="2025-02-03", fin_impulsion="2025-02-18")
+    r2 = dict(base, haut=66.44, range_premier="haut", range_haut_date="sem. 18/02/25", range_bas_date="sem. 07/04/25",
+              debut_impulsion="2025-02-18", fin_impulsion="2025-04-07")
+    r3 = dict(base, haut=62.36, range_premier="bas", range_bas_date="sem. 07/04/25", range_haut_date="sem. 28/07/25",
+              debut_impulsion="2025-04-07", fin_impulsion="2025-07-28")
+    r3d = dict(r3, ut="3D", bas_note=4.0, range_haut_date="23/06/26", range_premier="haut", range_bas_date="23/07/26",
+               haut=70.0, debut_impulsion="2026-06-23", fin_impulsion="2026-07-23")   # vise plus haut : gardé
+    autre = dict(r1, bas_touche3_prix=25.68, bas_bos=27.52, bas_stop=23.38, haut=51.4)  # autre 3e touche : à part
+    etapes = sr.version_a([r1, r2, r3, autre])
+    (titre, corps), = sr.messages_version_a(etapes)
+    assert titre == "Modèles TCT : 2 (dont 2 🆕)"
+    lignes = corps.split("\n")
+    assert lignes[0] == "🎯 Zone touchée, BOS pas encore cassé, R:R ≥ 3 (2)"
+    assert lignes[1] == ("• 🆕 SMCI (Supermicro) · vue W · bas sem. 03/02/25 → haut sem. 18/02/25 (autres débuts de "
+                         "range : sem. 18/02/25, sem. 07/04/25) · 3e touche faite le sem. 07/12/26 · BOS 26,74 · "
+                         "note 4,5/5 · R:R 5,5")
+    assert "(autre" not in lignes[2] and "BOS 27,52" in lignes[2]
+    # même 3e touche dans une autre vue, qui vise plus haut : c'est elle qui est gardée, la vue des autres est dite
+    (_, corps), = sr.messages_version_a(sr.version_a([r1, r3d]), veille={sr.cle_range(r1)})
+    l1 = corps.split("\n")[1]
+    assert l1.startswith("• SMCI (Supermicro) · vue 3D · haut 23/06/26 → bas 23/07/26 (autre début de range : "
+                         "sem. 03/02/25 en W)")                   # pas 🆕 : le trade était déjà là hier
