@@ -1249,7 +1249,7 @@ def modeles_bos(modeles: list[dict]) -> list[dict]:
     return out
 
 
-def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "", hier: float = np.nan) -> str:
+def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "", hier: float = np.nan, autres: str = "") -> str:
     """Ligne de notification (11/12/2026) : seulement le bas et le haut du range, et la note.
     « • 🆕 ABT (Abbott Laboratories) · bas 28/10/26 → haut 05/11/26 · note 4/5 » ; « distribution »
     seulement pour une distribution (les actions sont toujours en accumulation)."""
@@ -1268,7 +1268,7 @@ def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "", hier: float =
     if not (isinstance(hier, float) and math.isnan(hier)) and not math.isnan(n) and n != hier:
         avant = f" (hier {_note_txt({'x_note': hier}, 'x', '').replace('note ', '')})"
     return (f"• {nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}){sens} · "
-            f"{_range_txt(ln).replace('range : ', '')}{faite}{_note_txt(ln, cote)}{avant}")
+            f"{_range_txt(ln).replace('range : ', '')}{autres}{faite}{_note_txt(ln, cote)}{avant}")
 
 
 def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[str], titre: str, pied: str,
@@ -1487,6 +1487,64 @@ def _ordre_note(ln: dict) -> tuple:
     return (-(n if not math.isnan(n) else -1), ln["actif"], str(ln.get("ut")))
 
 
+def _gain_du_modele(ln: dict, cote: Optional[str]) -> float:
+    """Gain visé en % du BOS : du BOS à l'autre côté du range. NaN sans BOS."""
+    try:
+        e = float(ln.get(f"{cote}_bos"))
+        t = float(ln.get("haut") if cote == "bas" else ln.get("bas"))
+    except (TypeError, ValueError):
+        return np.nan
+    if math.isnan(e) or math.isnan(t) or e <= 0:
+        return np.nan
+    return (t - e) / e if cote == "bas" else (e - t) / e
+
+
+def _debut_range(ln: dict) -> str:
+    """Date du 1er point du range (« sem. 18/02/25 », « 23/06/26 »)."""
+    d = ln.get("range_bas_date") if ln.get("range_premier") == "bas" else ln.get("range_haut_date")
+    return d if isinstance(d, str) and d else str(ln.get("debut_impulsion") or "")
+
+
+def regrouper_3e_touche(modeles: list[dict]) -> list[tuple[dict, list[dict]]]:
+    """Ranges d'un même actif qui partagent la même 3e touche (même côté, même prix) : un seul trade.
+    On garde celui qui vise le plus loin (gain du BOS à l'autre côté du range), puis le meilleur R:R, puis la
+    meilleure note ; les autres sont rendus à part (20/12/2026). [(gardé, [autres…]), …]"""
+    groupes: dict = {}
+    for k, ln in enumerate(modeles):
+        cote = cote_modele(ln)
+        try:
+            p3 = float(ln.get(f"{cote}_touche3_prix"))
+        except (TypeError, ValueError):
+            p3 = np.nan
+        cle = (ln["actif"], cote, round(p3, 6)) if not math.isnan(p3) else ("seul", k)
+        groupes.setdefault(cle, []).append(ln)
+
+    def score(ln):
+        cote = cote_modele(ln)
+        vals = (_gain_du_modele(ln, cote), rr_du_modele(ln, cote), _note(ln, cote))
+        return tuple(-(v if not math.isnan(v) else -1e9) for v in vals)
+
+    out = []
+    for lns in groupes.values():
+        lns = sorted(lns, key=score)
+        out.append((lns[0], lns[1:]))
+    return out
+
+
+def _autres_debuts(garde: dict, autres: list[dict]) -> str:
+    """« (autre début de range : sem. 18/02/25) », la vue en plus si elle n'est pas celle de la ligne."""
+    textes = []
+    for ln in autres:
+        t = _debut_range(ln)
+        if ln.get("ut") != garde.get("ut"):
+            t += f" en {ln.get('ut')}"
+        if t and t not in textes:
+            textes.append(t)
+    if not textes:
+        return ""
+    return f" (autre{'s' if len(textes) > 1 else ''} début{'s' if len(textes) > 1 else ''} de range : {', '.join(textes)})"
+
+
 def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optional[str] = None,
                        max_octets: int = 3700, notes_hier: Optional[dict] = None) -> list[tuple[str, str]]:
     """Notification de la nuit : 🎯 zone touchée à R:R 3 ou plus (avec son R:R), puis 👀 en approche."""
@@ -1496,11 +1554,13 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
                         ("approche", "👀 Zone bientôt touchée")):
         if not etapes.get(cle):
             continue
-        lignes.append(f"{entete} ({len(etapes[cle])})")
-        for ln in sorted(etapes[cle], key=_ordre_note):
+        # 🎯 : une ligne par 3e touche (20/12/2026) ; 👀 : pas encore de 3e touche, une ligne par range
+        groupes = regrouper_3e_touche(etapes[cle]) if cle == "zone" else [(ln, []) for ln in etapes[cle]]
+        lignes.append(f"{entete} ({len(groupes)})")
+        for ln, autres in sorted(groupes, key=lambda g: _ordre_note(g[0])):
             cote = cote_modele(ln)
-            nouveau = "🆕 " if cle_range(ln) not in veille else ""
-            ligne = ligne_courte(ln, cote, nouveau, notes_hier.get(cle_range(ln), np.nan))
+            nouveau = "🆕 " if all(cle_range(x) not in veille for x in [ln] + autres) else ""
+            ligne = ligne_courte(ln, cote, nouveau, notes_hier.get(cle_range(ln), np.nan), _autres_debuts(ln, autres))
             if cle == "zone":
                 ligne += f" · R:R {_rr_txt(rr_du_modele(ln, cote))}"
             lignes.append(ligne)
@@ -1509,7 +1569,8 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             f"n'est pas encore cassé ; gardé seulement si le R:R est d'au moins {_rr_txt(RR_MIN)} : entrée au BOS, "
             "stop sous le 2e point (sous le 3e s'il est plus bas), objectif l'autre côté du range. Le BOS doit casser "
             "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite. Une fois "
-            "le BOS cassé, le modèle n'est plus envoyé.")
+            "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche : une seule ligne, "
+            "celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
     if not modeles:
         return _decouper("Modèles TCT : aucun à 4/5 ou plus", [], pied, lien, max_octets)
     k = sum(cle_range(ln) not in veille for ln in modeles)
