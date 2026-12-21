@@ -624,9 +624,11 @@ SL_MAX = 0.15   # au-delà de 15 % entre le cours et le point du stop, le SL est
 
 
 def point_du_stop(cote: str, point2: float, point3: float) -> float:
-    """Point sous lequel se place le stop (18/12/2026) : le 2e point, ou le 3e quand il est plus bas (plus haut
-    pour une distribution)."""
-    return min(point2, point3) if cote == "bas" else max(point2, point3)
+    """Point sous lequel se place le stop (au-dessus pour une distribution) : le 3e point (21/12/2026 ; avant,
+    depuis le 18/12/2026, le plus bas du 2e et du 3e point). Backtest : avec un R:R d'au moins 3, le stop sous le
+    3e point rapporte plus (+905 $ contre +758 $ sur 1,9 an avec 2 280 $), au prix de gaps plus gros. Sans 3e
+    point (3e touche pas encore faite) : le 2e."""
+    return point2 if point3 is None or (isinstance(point3, float) and math.isnan(point3)) else point3
 
 
 def trop_loin_du_stop(cote: str, cours: float, stop: float, sl_max: float = SL_MAX) -> bool:
@@ -658,17 +660,6 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
     return mr.suivre_le_bos(bos, jour, int(suite[0]), cote,
                             lambda fin: mr.chercher_bos(fen, cascade, cote, df.at[b2, "start"], df.at[b2, "end"],
                                                         df.at[c, "start"], fin, None, limite=limite))
-
-
-def sl_trop_loin(cote: str, cours: float, point2: float, point3: float, sl_max: float = SL_MAX) -> bool:
-    """3e touche faite, et son point du Zig Zag est plus bas que celui de la 2e (plus haut pour une
-    distribution) : le stop se place sous ce 3e point. Si le cours est déjà à plus de 15 % au-dessus (en
-    dessous pour une distribution), le stop serait à plus de 15 % : le modèle n'est plus affiché (18/12/2026)."""
-    if any(isinstance(x, float) and math.isnan(x) for x in (cours, point2, point3)) or point3 <= 0 or cours <= 0:
-        return False
-    if cote == "bas":
-        return point3 < point2 and cours / point3 - 1 > sl_max
-    return point3 > point2 and point3 / cours - 1 > sl_max
 
 
 def note_touche_faite(ecart: float, delai: float, gain: float = np.nan) -> float:
@@ -741,9 +732,8 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         # 3e touche faite à l'heure : le modèle reste affiché (18/12/2026). La touche est datée au point le plus
         # bas (ou le plus haut) qui suit, jusqu'au retour au 0,5 ou jusqu'à la cassure du BOS, qui fixe ce point
         # (règle 16 ; AXON 3D). BOS = sommet le plus bas après le plus haut, entre la 2e touche et le 3e point (19/12) ; cassé
-        # par une mèche. Avant la cassure : caché si le 3e point est plus bas que le 2e et le cours à plus de 15 %
-        # au-dessus. Après la cassure (ou sans BOS trouvé) : caché si le cours est à plus de 15 % du point du
-        # stop (le 2e point, ou le 3e s'il est plus bas). Le 0,25 ne sert plus qu'à la liquidité.
+        # par une mèche. Caché si le cours est à plus de 15 % au-dessus du point du stop, le 3e point (21/12/2026 ;
+        # avant : le plus bas du 2e et du 3e point). Le 0,25 ne sert plus qu'à la liquidité.
         c = s.complet
         hv, lv = df["high"].values, df["low"].values
         milieu = (rng.haut + rng.bas) / 2
@@ -774,10 +764,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         # version A (essai du 19/12/2026) : le BOS doit casser avant la fin du temps (2e touche + écart 1re → 2e)
         ligne[f"{cote}_bos_hors_temps"] = bool(a_l_heure and bos is not None and not casse
                                                and len(df) - 1 - b2 > b2 - b1)
-        if casse or bos is None:
-            trop_loin = a_l_heure and trop_loin_du_stop(cote, dernier, stop)
-        else:
-            trop_loin = a_l_heure and sl_trop_loin(cote, dernier, p2, p3)
+        trop_loin = a_l_heure and trop_loin_du_stop(cote, dernier, stop)
         ligne[f"{cote}_sl_trop_loin"] = trop_loin
         touchee = a_l_heure and not trop_loin
         ligne[f"{cote}_touche3_en_cours"] = touchee
@@ -1411,7 +1398,7 @@ RR_MIN = 3.0              # 🎯 seulement si le trade a un R:R d'au moins 3 (ba
 
 
 def rr_du_modele(ln: dict, cote: Optional[str]) -> float:
-    """R:R du trade si le BOS casse : entrée au BOS, stop au point du stop (2e point, ou 3e s'il est plus bas),
+    """R:R du trade si le BOS casse : entrée au BOS, stop au point du stop (le 3e point, 21/12/2026),
     objectif l'autre côté du range (le haut pour une accumulation). NaN sans BOS ou sans stop."""
     try:
         e, s = float(ln.get(f"{cote}_bos")), float(ln.get(f"{cote}_stop"))
@@ -1572,7 +1559,7 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             modeles.append(ln)
     pied = (f"Modèles à 4/5 ou plus. 🎯 la zone (liquidité, zone de demande ou bas du range) est touchée et le BOS "
             f"n'est pas encore cassé ; gardé seulement si le R:R est d'au moins {_rr_txt(RR_MIN)} : entrée au BOS, "
-            "stop sous le 2e point (sous le 3e s'il est plus bas), objectif l'autre côté du range. Le BOS doit casser "
+            "stop sous le 3e point, objectif l'autre côté du range. Le BOS doit casser "
             "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite. Une fois "
             "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche (🎯) ou la même 2e "
             "touche (👀) : une seule ligne, celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
