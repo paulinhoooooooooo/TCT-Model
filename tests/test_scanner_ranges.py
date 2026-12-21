@@ -559,3 +559,13 @@ def test_notification_approche_meme_2e_touche_une_seule_ligne():
     assert lignes[1] == ("• 🆕 PHM (PulteGroup) · vue W · bas sem. 18/05/26 → haut sem. 22/06/26 (autre début de "
                          "range : sem. 20/04/26) · note 4,5/5")
     assert lignes[2].startswith("• 🆕 TXT (Textron)") and "(autre" not in lignes[2]
+
+
+def test_note_moins_un_quand_la_liquidite_est_entre_0_25_et_0_5():
+    # 21/12/2026 : range 100 → 200 ; accumulation : liquidité à 120 (0,2) sans malus, à 140 (0,4) un point de moins
+    assert sr.malus_cible("bas", 120.0, 200.0, 100.0) == 0.0
+    assert sr.malus_cible("bas", 125.0, 200.0, 100.0) == 0.0       # pile au 0,25
+    assert sr.malus_cible("bas", 140.0, 200.0, 100.0) == 1.0
+    assert sr.malus_cible("haut", 160.0, 200.0, 100.0) == 1.0      # distribution : 0,4 sous le haut
+    assert sr.malus_cible("haut", 190.0, 200.0, 100.0) == 0.0
+    assert sr.malus_cible("bas", np.nan, 200.0, 100.0) == 0.0

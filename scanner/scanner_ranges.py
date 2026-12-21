@@ -642,8 +642,8 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
                         c: int, limite: Optional[float] = None) -> Optional[mr.Bos]:
     """BOS entre la 2e touche (bougie b2 de la vue) et la prise de liquidité (dans la bougie c, celle de la 3e
     touche), cherché de l'unité de la vue vers le 5 min ; cassé dès qu'une mèche le dépasse : dans l'unité du
-    BOS jusqu'à la fin de la bougie c, puis sur les bougies D suivantes (18/12/2026). Le BOS doit être sous le
-    0,25 du range (`limite`, au-dessus pour une distribution ; 19/12/2026)."""
+    BOS jusqu'à la fin de la bougie c, puis sur les bougies D suivantes (18/12/2026). Le BOS doit être sous
+    `limite` (0,5 du range depuis le 21/12/2026, 0,25 avant ; au-dessus pour une distribution)."""
     cascade = mr.CASCADES_BOS.get(ut, mr.CASCADES_BOS["D"])
     bos = mr.niveau_bos(actif.barres, cascade, cote, df.at[b2, "start"], df.at[b2, "end"], df.at[c, "start"],
                         df.at[c, "end"], cible, limite=limite)
@@ -660,6 +660,16 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
     return mr.suivre_le_bos(bos, jour, int(suite[0]), cote,
                             lambda fin: mr.chercher_bos(fen, cascade, cote, df.at[b2, "start"], df.at[b2, "end"],
                                                         df.at[c, "start"], fin, None, limite=limite))
+
+
+def malus_cible(cote: str, cible: float, haut: float, bas: float) -> float:
+    """1 point de note en moins quand la 3e touche vise une liquidité entre 0,25 et 0,5 du range (au-delà du quart
+    côté touche ; 21/12/2026) : le modèle reste valide, mais il réussit moins souvent (backtest : 27 % de trades
+    gagnés au lieu de 35 %). 0 sinon."""
+    if any(isinstance(x, float) and math.isnan(x) for x in (cible, haut, bas)) or haut <= bas:
+        return 0.0
+    pos = (cible - bas) / (haut - bas) if cote == "bas" else (haut - cible) / (haut - bas)
+    return 1.0 if pos > mr.QUART_SEUIL + 1e-9 else 0.0
 
 
 def note_touche_faite(ecart: float, delai: float, gain: float = np.nan) -> float:
@@ -728,7 +738,8 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_chance_3e"] = chance
         gain = gain_du_range(cote, rng.haut, rng.bas)
         ligne[f"{cote}_gain"] = gain
-        ligne[f"{cote}_note"] = note_sur_5(chance, e, a, gain) if attend else np.nan
+        ligne[f"{cote}_note"] = (max(0.0, note_sur_5(chance, e, a, gain) - malus_cible(cote, cible, rng.haut, rng.bas))
+                                 if attend else np.nan)
         # 3e touche faite à l'heure : le modèle reste affiché (18/12/2026). La touche est datée au point le plus
         # bas (ou le plus haut) qui suit, jusqu'au retour au 0,5 ou jusqu'à la cassure du BOS, qui fixe ce point
         # (règle 16 ; AXON 3D). BOS = sommet le plus bas après le plus haut, entre la 2e touche et le 3e point (19/12) ; cassé
@@ -772,7 +783,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_touche3_date"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         if touchee:
             ligne[f"{cote}_chance_3e"] = 1.0
-            ligne[f"{cote}_note"] = note_touche_faite(e, b3 - b2, gain)
+            ligne[f"{cote}_note"] = max(0.0, note_touche_faite(e, b3 - b2, gain) - malus_cible(cote, cible3, rng.haut, rng.bas))
         ligne[f"{cote}_complet_le"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
         ligne[f"{cote}_retour_milieu"] = s.arme
         ligne[f"{cote}_alerte_le"] = _jour_iso(df.at[s.alerte, "end"]) if s.alerte is not None else ""
@@ -1069,7 +1080,8 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
             "- **Zone** : zone d'offre (distribution) ou de demande (accumulation) du haut (ou du bas) actuel "
             "du range, recalculée quand il se décale, avec "
             "l'unité de temps où elle a été trouvée. **Liquidité** : premier sommet (ou creux) intermédiaire "
-            "entre la touche et le retour au milieu, situé entre 0 et 0,25 (ou 0,75 et 1).",
+            "entre la touche et le retour au milieu, situé entre 0 et 0,5 (ou 0,5 et 1) ; au-delà du 0,25 (ou 0,75), "
+            "un point de note en moins.",
             "- **Gros mouvement avant** : la hausse ou la baisse (au moins 3 fois un mouvement habituel de "
             "l'actif) juste avant le range ; seul le premier range qui la suit est suivi.",
             "- **Deux ranges par gros mouvement** : « après le mouvement » (de sa fin à l'extrême de la première "
@@ -1339,7 +1351,8 @@ def message_methode(modeles: list[dict], veille: Optional[set] = None, lien: Opt
     pied = ("Après une baisse (ou une hausse) de plus de 10 %, sans BOS : range du point le plus bas (ou haut) "
             "au rebond, 2 touches + retour au 0,5, 3e touche attendue. Vue : la plus haute où le range reste "
             "visible. Note /5 : chance d'aller chercher la 3e touche à temps (5/5 quand elle est faite et que le "
-            "prix n'est pas reparti au-delà du 0,25), + 0,5 si le range fait au moins 30 %.")
+            "prix n'est pas reparti au-delà du 0,25), + 0,5 si le range fait au moins 30 %, - 1 si la liquidité visée "
+            "est entre 0,25 et 0,5.")
     if caches:
         pied += f"\n{caches} autre{'s' if caches > 1 else ''} sous {SEUIL_TXT} sans changement de note : dans le rapport."
     if not envoyes:
@@ -1560,7 +1573,8 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             modeles.append(ln)
     pied = (f"Modèles à 4/5 ou plus. 🎯 la zone (liquidité, zone de demande ou bas du range) est touchée et le BOS "
             f"n'est pas encore cassé ; gardé seulement si le R:R est d'au moins {_rr_txt(RR_MIN)} : entrée au BOS, "
-            "stop sous le 3e point, objectif l'autre côté du range. Le BOS doit casser "
+            "stop sous le 3e point, objectif l'autre côté du range. Liquidité visée jusqu'au 0,5 (note - 1 au-delà "
+            "du 0,25). Le BOS doit casser "
             "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite. Une fois "
             "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche (🎯) ou la même 2e "
             "touche (👀) : une seule ligne, celle qui vise le plus loin, les autres débuts de range entre parenthèses.")

@@ -117,7 +117,8 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
         if jb - b2 > e:
             rejet("BOS cassé après la fin du temps")
             continue
-        note = sr.note_touche_faite(e, b3 - b2, ln[f"{cote}_gain"])
+        note = max(0.0, sr.note_touche_faite(e, b3 - b2, ln[f"{cote}_gain"])
+                   - sr.malus_cible(cote, float(ln.get(f"{cote}_cible_touche3", np.nan)), float(ln["haut"]), float(ln["bas"])))
         if not note >= sr.NOTE_MIN_ESSAI:
             rejet("note sous 4/5")
             continue
