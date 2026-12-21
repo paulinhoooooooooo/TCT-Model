@@ -482,11 +482,15 @@ def test_regle_des_2_bougies_retour_au_0_5(monkeypatch):
     un_seul = base + [109, 112, 115]                               # une seule bougie rouge jusqu'au 0,5
     rng = mr.detecter_ranges(barres(un_seul), mouvement_min=None)[0]
     assert rng.cotes["haut"].alerte == len(base)                   # règle actuelle : la mèche suffit
-    monkeypatch.setattr(mr, "DEUX_BOUGIES", True)
-    rng = mr.detecter_ranges(barres(un_seul), mouvement_min=None)[0]
-    assert rng.cotes["haut"].touches == 2 and rng.cotes["haut"].alerte is None
-    rng = mr.detecter_ranges(barres(base + RETOUR), mouvement_min=None)[0]
-    assert rng.cotes["haut"].alerte == len(base + RETOUR) - 1      # 2 bougies rouges : le sommet est validé
+    monkeypatch.setattr(mr, "DEUX_BOUGIES_TOUCHE3", True)          # règle de la 3e touche seule : rien ne change
+    assert mr.detecter_ranges(barres(un_seul), mouvement_min=None)[0].cotes["haut"].alerte == len(base)
+    for touche3 in (False, True):                                  # retour seul, puis les deux
+        monkeypatch.setattr(mr, "DEUX_BOUGIES_RETOUR", True)
+        monkeypatch.setattr(mr, "DEUX_BOUGIES_TOUCHE3", touche3)
+        rng = mr.detecter_ranges(barres(un_seul), mouvement_min=None)[0]
+        assert rng.cotes["haut"].touches == 2 and rng.cotes["haut"].alerte is None
+        rng = mr.detecter_ranges(barres(base + RETOUR), mouvement_min=None)[0]
+        assert rng.cotes["haut"].alerte == len(base + RETOUR) - 1  # 2 bougies rouges : le sommet est validé
 
 
 def test_regle_des_2_bougies_3e_touche(monkeypatch):
@@ -494,8 +498,34 @@ def test_regle_des_2_bougies_3e_touche(monkeypatch):
     d_un_coup = base + [121.5, 118, 114]                           # une seule bougie verte jusqu'au haut
     deux = base + [113, 117, 121, 122, 118, 114, 110]              # 2 bougies vertes : le creux est validé
     assert mr.detecter_ranges(barres(d_un_coup), mouvement_min=None)[0].cotes["haut"].complet == len(base)
-    monkeypatch.setattr(mr, "DEUX_BOUGIES", True)
+    monkeypatch.setattr(mr, "DEUX_BOUGIES_RETOUR", True)           # règle du retour seule : la 3e touche compte
     haut = mr.detecter_ranges(barres(d_un_coup), mouvement_min=None)[0].cotes["haut"]
-    assert haut.alerte == len(base) - 1 and haut.touches == 2 and haut.complet is None
-    haut = mr.detecter_ranges(barres(deux), mouvement_min=None)[0].cotes["haut"]
-    assert haut.touches == 3 and haut.complet == len(base) + 2    # même bougie que la règle actuelle
+    assert haut.alerte == len(base) - 1 and haut.complet == len(base)
+    for retour in (False, True):                                   # 3e touche seule, puis les deux
+        monkeypatch.setattr(mr, "DEUX_BOUGIES_RETOUR", retour)
+        monkeypatch.setattr(mr, "DEUX_BOUGIES_TOUCHE3", True)
+        haut = mr.detecter_ranges(barres(d_un_coup), mouvement_min=None)[0].cotes["haut"]
+        assert haut.alerte == len(base) - 1 and haut.touches == 2 and haut.complet is None
+        haut = mr.detecter_ranges(barres(deux), mouvement_min=None)[0].cotes["haut"]
+        assert haut.touches == 3 and haut.complet == len(base) + 2  # même bougie que la règle actuelle
+
+
+def test_regle_des_2_bougies_par_fil():
+    # backtest (21/12/2026) : chaque fil essaie sa règle, sans toucher à celle du module
+    import threading
+    vu = {}
+
+    def essai(nom, retour, touche3):
+        mr.regle_par_fil(retour, touche3)
+        vu[nom] = mr.regle_deux_bougies()
+        mr.regle_par_fil()
+        vu[nom + " après"] = mr.regle_deux_bougies()
+
+    fils = [threading.Thread(target=essai, args=a) for a in (("retour", True, False), ("touche3", False, True))]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join()
+    assert vu == {"retour": (True, False), "touche3": (False, True),
+                  "retour après": (False, False), "touche3 après": (False, False)}
+    assert mr.regle_deux_bougies() == (False, False)

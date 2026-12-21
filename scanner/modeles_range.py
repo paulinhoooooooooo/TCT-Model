@@ -61,6 +61,7 @@ Niveau de liquidité (même cascade d'unités de temps)
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -78,11 +79,26 @@ EXTENSION = 0.3          # niveaux -0,3 et 1,3
 # de +0,34 R (objectif : l'autre côté du range).
 RETOUR_PAR_MECHE = True
 # Règle des 2 bougies (essai du 20/12/2026, backtest seulement : le scanner ne l'utilise pas) : le modèle doit être
-# tracé par le Zig Zag « 2 bougies ». Après la 2e touche, le retour au 0,5 ne compte qu'une fois le point de la
-# 2e touche validé par le Zig Zag (2 bougies de hausse de suite pour une accumulation), et si la jambe qui en part
-# atteint le 0,5. La 3e touche ne compte que si la jambe qui descend dans la zone est validée par le Zig Zag
-# (son sommet suivi de 2 bougies de baisse de suite) : une seule bougie qui plonge dans la zone ne suffit pas.
-DEUX_BOUGIES = False
+# tracé par le Zig Zag « 2 bougies ». DEUX_BOUGIES_RETOUR : après la 2e touche, le retour au 0,5 ne compte qu'une
+# fois le point de la 2e touche validé par le Zig Zag (2 bougies de hausse de suite pour une accumulation), et si la
+# jambe qui en part atteint le 0,5. DEUX_BOUGIES_TOUCHE3 : la 3e touche ne compte que si la jambe qui descend dans
+# la zone est validée par le Zig Zag (son sommet suivi de 2 bougies de baisse de suite) : une seule bougie qui
+# plonge dans la zone ne suffit pas. Les deux peuvent être essayées séparément ou ensemble (21/12/2026) ;
+# regle_par_fil() les change pour un seul fil (plusieurs essais en parallèle dans le backtest).
+DEUX_BOUGIES_RETOUR = False
+DEUX_BOUGIES_TOUCHE3 = False
+_REGLE_FIL = threading.local()
+
+
+def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None) -> None:
+    """Règle des 2 bougies pour le fil en cours (None : celle du module)."""
+    _REGLE_FIL.retour, _REGLE_FIL.touche3 = retour, touche3
+
+
+def regle_deux_bougies() -> tuple[bool, bool]:
+    """(retour au 0,5, 3e touche) : la règle des 2 bougies s'applique-t-elle ? Celle du fil, sinon celle du module."""
+    r, t = getattr(_REGLE_FIL, "retour", None), getattr(_REGLE_FIL, "touche3", None)
+    return (DEUX_BOUGIES_RETOUR if r is None else r), (DEUX_BOUGIES_TOUCHE3 if t is None else t)
 MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture ou clôture) sort de la déviation
 LIMITE_LIQUIDITE = 0.25  # le niveau de liquidité doit être entre 0 et 0,25 (ou 0,75 et 1)
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
@@ -537,7 +553,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     sait pas, pas compté)."""
     if retour_meche is None:
         retour_meche = RETOUR_PAR_MECHE
-    deux_bougies = DEUX_BOUGIES and pivots is not None
+    r2, t2 = regle_deux_bougies() if pivots is not None else (False, False)   # règle des 2 bougies (essai)
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
     for k in COTES:
@@ -640,7 +656,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                     a_recalculer[k] = True
                     ev.append({"type": "decalage", "barre": i, "cote": k, "prix": prix})
                     if retour_meche and cotes[k].complet is None:
-                        if (not cotes[k].arme and not (deux_bougies and cotes[k].touches == 2)
+                        if (not cotes[k].arme and not (r2 and cotes[k].touches == 2)
                                 and revenu(k, j, i, (haut + bas) / 2)):
                             armer(k, i)           # retour au 0,5 du range décalé, avant sa validation
                         elif cotes[k].arme and recalcul is not None:
@@ -656,7 +672,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
             prov = provisoire(k)
             mid_k = mid if prov is None else ((prov + bas) / 2 if k == "haut" else (haut + prov) / 2)
             extreme = haut if k == "haut" else bas
-            if deux_bougies and s.touches == 2:
+            if s.touches == 2 and ((r2 and not s.arme) or (t2 and s.arme)):
                 if _deux_bougies(k, s, i, mid_k, mid, extreme, points, pivots, h, l, ordre):
                     if s.arme:
                         s.touches += 1
@@ -690,7 +706,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                         if all(cotes[x].complet is not None for x in COTES):
                             mort, sens = i, "modèles complets"
                             break
-                    elif retour_meche and not deux_bougies:
+                    elif retour_meche and not r2:
                         prov = provisoire(k)
                         m = mid if prov is None else ((prov + bas) / 2 if k == "haut" else (haut + prov) / 2)
                         if revenu(k, i, i, m):
@@ -706,7 +722,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
 
 def _deux_bougies(k: str, s: Cote, i: int, mid_k: float, mid: float, extreme: float, points: dict, pivots: list,
                   h: np.ndarray, l: np.ndarray, ordre: Optional[Callable] = None) -> bool:
-    """Règle des 2 bougies (DEUX_BOUGIES), côté k après sa 2e touche, à la bougie i. Pas encore revenu au 0,5 :
+    """Règle des 2 bougies (DEUX_BOUGIES_RETOUR / _TOUCHE3), côté k après sa 2e touche, à la bougie i. Pas encore revenu au 0,5 :
     vrai si le point du Zig Zag de la 2e touche (creux pour le bas) est validé à la bougie i au plus tard (2 bougies
     de hausse de suite) et si le prix a atteint le 0,5 depuis ce point. Revenu au 0,5 : vrai si le dernier sommet
     du Zig Zag validé depuis (2 bougies de baisse de suite) est suivi d'une bougie qui atteint la zone (ou la

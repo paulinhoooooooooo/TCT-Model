@@ -30,9 +30,11 @@ Les actifs sont pris au hasard (graine fixe) jusqu'à la fin du temps donné (--
 un actif sur n est analysé (le i-e, puis le (i+n)-e…) : n passages en parallèle couvrent tout l'univers, et
 --fusionner rassemble leurs dossiers en un seul résumé.
 
-Règle des 2 bougies (essai du 20/12/2026, --deux-bougies) : le modèle doit être tracé par le Zig Zag : retour au
-0,5 seulement une fois le point de la 2e touche validé (2 bougies de hausse de suite pour une accumulation), 3e touche
-seulement si la jambe qui descend dans la zone est validée (2 bougies de baisse de suite) : modeles_range.DEUX_BOUGIES.
+Règle des 2 bougies (essai du 20/12/2026, --deux-bougies) : le modèle doit être tracé par le Zig Zag. « retour » :
+retour au 0,5 seulement une fois le point de la 2e touche validé (2 bougies de hausse de suite pour une accumulation) ;
+« touche3 » : 3e touche seulement si la jambe qui descend dans la zone est validée (2 bougies de baisse de suite) ;
+« les-deux » ; « non » : règle actuelle. Plusieurs à la fois (21/12/2026) : chaque actif est téléchargé une fois et
+analysé avec chaque règle, un dossier par règle dans --sortie (modeles_range.regle_par_fil).
 
 Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/comparaison --minutes 130
 """
@@ -169,20 +171,33 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
     return out, rejets
 
 
-def analyser(actif: sr.Actif, limite: pd.Timestamp) -> tuple[list[dict], dict, Optional[str]]:
+# Règle des 2 bougies essayée : (retour au 0,5, 3e touche)
+REGLES = {"non": (False, False), "retour": (True, False), "touche3": (False, True), "les-deux": (True, True)}
+TITRES = {"non": "", "retour": " — règle des 2 bougies pour le retour au 0,5",
+          "touche3": " — règle des 2 bougies pour la 3e touche",
+          "les-deux": " — règle des 2 bougies (retour au 0,5 et 3e touche : modèle tracé par le Zig Zag)"}
+
+
+def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",)
+             ) -> tuple[dict, Optional[str]]:
+    """Trades et rejets de l'actif pour chaque règle ({règle: (trades, rejets)}), et l'erreur éventuelle."""
     actif.http = sr.http_binance() if actif.crypto else sr.http_du_fil()
-    trades, rejets = [], {}
+    res = {g: ([], {}) for g in regles}
     try:
         cache: dict = {}
-        for ln in sr.ranges_de_la_methode(actif, limite):
-            t, r = trades_de_la_ligne(actif, ln, cache)
-            trades += t
-            for k, v in r.items():
-                rejets[k] = rejets.get(k, 0) + v
-        return trades, rejets, None
+        for g in regles:
+            mr.regle_par_fil(*REGLES[g])
+            trades, rejets = res[g]
+            for ln in sr.ranges_de_la_methode(actif, limite):
+                t, r = trades_de_la_ligne(actif, ln, cache)
+                trades += t
+                for k, v in r.items():
+                    rejets[k] = rejets.get(k, 0) + v
+        return res, None
     except Exception:  # noqa: BLE001 — un actif en échec ne doit pas arrêter l'essai
-        return trades, rejets, traceback.format_exc()
+        return res, traceback.format_exc()
     finally:
+        mr.regle_par_fil()
         actif._cinq.clear()
 
 
@@ -281,7 +296,7 @@ def gestion_du_risque(trades: pd.DataFrame, p: tp.Parametres = tp.PARAMS) -> tup
 def resume(trades: pd.DataFrame, infos: dict) -> str:
     entete = ("| Trades | Nombre | Terminés | Réussite | Moyenne par trade | Moyenne (entrée réelle) | Total |\n"
               "|---|---|---|---|---|---|---|")
-    regle = " — règle des 2 bougies (modèle tracé par le Zig Zag)" if infos.get("deux_bougies") else ""
+    regle = TITRES.get(_regle(infos), "")
     lignes = [f"# Backtest R:R ({infos['date']}){regle}", "",
               f"{infos['actifs']} actifs analysés sur {infos['univers']} (au hasard), {ANNEES} ans d'historique, "
               f"{infos['minutes']:.0f} min. {len(trades)} trades (doublons retirés : même actif, même BOS, même stop, "
@@ -337,10 +352,16 @@ def resume(trades: pd.DataFrame, infos: dict) -> str:
     return "\n".join(lignes)
 
 
+def _regle(infos: dict) -> str:
+    """Règle des 2 bougies d'un passage (les passages du 20/12/2026 n'ont que « deux_bougies »)."""
+    return infos.get("regle") or ("les-deux" if infos.get("deux_bougies") else "non")
+
+
 def ecrire(sortie: str, trades: list[dict], infos: dict) -> None:
     t = pd.DataFrame(trades)
     if not t.empty:
         t = t.drop_duplicates(subset=["actif", "cote", "bos", "p2", "p3", "cible", "casse"]).reset_index(drop=True)
+    os.makedirs(sortie, exist_ok=True)
     t.to_csv(os.path.join(sortie, "trades_rr.csv"), index=False)
     texte = resume(t, infos) if not t.empty else "# Backtest R:R : aucun trade"
     if not t.empty:
@@ -362,7 +383,7 @@ def fusionner(dossiers: list[str], sortie: str) -> None:
         for k in ("actifs", "univers", "echecs"):
             infos[k] += i[k]
         infos["minutes"] = max(infos["minutes"], i["minutes"])
-        infos["deux_bougies"] = infos.get("deux_bougies", False) or bool(i.get("deux_bougies"))
+        infos["regle"] = _regle(i)
         for k, v in i["rejets"].items():
             infos["rejets"][k] = infos["rejets"].get(k, 0) + v
     ecrire(sortie, trades, infos)
@@ -378,10 +399,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                    help="secondes entre deux requêtes Alpaca (0,32 seul ; plus lent quand plusieurs passages tournent)")
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
-    p.add_argument("--deux-bougies", action="store_true",
-                   help="règle des 2 bougies : retour au 0,5 et 3e touche tracés par le Zig Zag (essai du 20/12/2026)")
+    p.add_argument("--deux-bougies", nargs="*", choices=list(REGLES), default=None,
+                   help="règle(s) des 2 bougies à essayer : retour, touche3, les-deux, non (seule : « les-deux ») ; "
+                        "plusieurs : un dossier par règle dans --sortie")
     args = p.parse_args(argv)
-    mr.DEUX_BOUGIES = args.deux_bougies
+    if args.deux_bougies is None:
+        regles = ("non",)
+    else:
+        regles = tuple(dict.fromkeys(args.deux_bougies or ["les-deux"]))
+    dossier = {g: args.sortie if len(regles) == 1 else os.path.join(args.sortie, g) for g in regles}
     if args.cadence:
         sr.CADENCE.intervalle = args.cadence
     if args.fusionner:
@@ -413,44 +439,46 @@ def main(argv: Optional[list[str]] = None) -> int:
         actifs = sr.charger_actifs(actions, cryptos, maintenant)
         random.Random(args.graine).shuffle(actifs)
     print(f"{len(actifs)} actifs chargés ({time.monotonic() - debut:.0f} s)", flush=True)
-    trades: list[dict] = []
-    rejets: dict = {}
+    trades: dict = {g: [] for g in regles}
+    rejets: dict = {g: {} for g in regles}
     echecs: list[str] = []
     faits = 0
     file = iter(actifs)
     with ThreadPoolExecutor(sr.TRAVAILLEURS) as ex:
         en_cours = {}
         for a in file:
-            en_cours[ex.submit(analyser, a, limite)] = a
+            en_cours[ex.submit(analyser, a, limite, regles)] = a
             if len(en_cours) >= sr.TRAVAILLEURS * 2:
                 break
         while en_cours:
             finis, _ = wait(en_cours, return_when=FIRST_COMPLETED)
             for f in finis:
                 a = en_cours.pop(f)
-                t, r, err = f.result()
-                trades += t
-                for k, v in r.items():
-                    rejets[k] = rejets.get(k, 0) + v
+                res, err = f.result()
+                for g, (t, r) in res.items():
+                    trades[g] += t
+                    for k, v in r.items():
+                        rejets[g][k] = rejets[g].get(k, 0) + v
                 faits += 1
                 if err:
                     echecs.append(a.symbole)
                     print(f"{a.symbole} : échec\n{err}", file=sys.stderr)
                 if faits % 25 == 0:
-                    print(f"{faits} actifs, {len(trades)} trades ({time.monotonic() - debut:.0f} s)", flush=True)
-                    ecrire(args.sortie, trades, {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits,
-                                                 "univers": len(actifs), "minutes": (time.monotonic() - debut) / 60,
-                                                 "echecs": len(echecs), "rejets": rejets,
-                                                 "deux_bougies": args.deux_bougies})
+                    n = ", ".join(f"{g} {len(trades[g])}" for g in regles)
+                    print(f"{faits} actifs, trades : {n} ({time.monotonic() - debut:.0f} s)", flush=True)
+                    for g in regles:
+                        ecrire(dossier[g], trades[g], {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits,
+                                                       "univers": len(actifs), "minutes": (time.monotonic() - debut) / 60,
+                                                       "echecs": len(echecs), "rejets": rejets[g], "regle": g})
                 if time.monotonic() - debut < args.minutes * 60:
                     nxt = next(file, None)
                     if nxt is not None:
-                        en_cours[ex.submit(analyser, nxt, limite)] = nxt
-    infos = {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits, "univers": len(actifs),
-             "minutes": (time.monotonic() - debut) / 60, "echecs": len(echecs), "rejets": rejets,
-             "deux_bougies": args.deux_bougies}
-    ecrire(args.sortie, trades, infos)
-    print(open(os.path.join(args.sortie, "resume.md")).read())
+                        en_cours[ex.submit(analyser, nxt, limite, regles)] = nxt
+    for g in regles:
+        infos = {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits, "univers": len(actifs),
+                 "minutes": (time.monotonic() - debut) / 60, "echecs": len(echecs), "rejets": rejets[g], "regle": g}
+        ecrire(dossier[g], trades[g], infos)
+        print(open(os.path.join(dossier[g], "resume.md")).read())
     return 0
 
 
