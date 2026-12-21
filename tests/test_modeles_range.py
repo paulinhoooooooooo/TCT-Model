@@ -529,3 +529,21 @@ def test_regle_des_2_bougies_par_fil():
     assert vu == {"retour": (True, False), "touche3": (False, True),
                   "retour après": (False, False), "touche3 après": (False, False)}
     assert mr.regle_deux_bougies() == (False, False)
+
+
+def test_liquidite_de_la_3e_touche_jusqu_au_0_5():
+    # essai du 21/12/2026 : range 100 → 200 ; accumulation, liquidité à 140 (0,4 au-dessus du bas), zone à 140
+    liq = mr.Seuil(liquidite=mr.Liquidite("D", prix=140.0, debut=pd.Timestamp("2026-01-01")))
+    zone = mr.Seuil(zone=mr.Zone("D", bas=130.0, haut=140.0, debut=pd.Timestamp("2026-01-01")))
+    assert mr.niveau_cote(200, 100, "bas", 0.25) == 125 and mr.niveau_cote(200, 100, "haut", 0.25) == 175
+    assert liq.prix("bas", 100.0, 150.0) == 100.0                  # règle actuelle : au-delà du 0,25, pas visée
+    try:
+        mr.regle_par_fil(liquidite=0.5)
+        assert mr.limite_liquidite() == 0.5
+        assert liq.prix("bas", 100.0, 150.0) == 140.0               # jusqu'au 0,5 : visée
+        assert zone.prix("bas", 100.0, 150.0) == 100.0              # la zone reste dans le quart
+        haut = mr.Seuil(liquidite=mr.Liquidite("D", prix=155.0, debut=pd.Timestamp("2026-01-01")))
+        assert haut.prix("haut", 200.0, 150.0) == 155.0             # distribution : 0,45 sous le haut
+    finally:
+        mr.regle_par_fil()
+    assert mr.limite_liquidite() == 0.25

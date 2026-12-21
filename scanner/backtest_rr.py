@@ -144,9 +144,13 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
             rejet("stop à plus de 15 %")
             continue
         entree = max(bos, o[k0]) if long else min(bos, o[k0])
+        c3, haut_r, bas_r = (float(ln.get(x, np.nan)) for x in (f"{cote}_cible_touche3", "haut", "bas"))
         t = {"actif": ln["actif"], "classe": ln["classe"], "ut": ut, "cote": cote, "range": sr._range_txt(ln),
              "bos": bos, "bos_ut": ln[f"{cote}_bos_ut"], "casse": casse.date().isoformat(), "p2": p2, "p3": p3,
-             "cible": cible, "entree": entree, "note": note}
+             "cible": cible, "entree": entree, "note": note,
+             # prix visé par la 3e touche et sa place dans le range depuis l'extrême (0,25 = le quart côté touche)
+             "cible3": c3, "cible3_pos": ((c3 - bas_r) if long else (haut_r - c3)) / (haut_r - bas_r)
+             if haut_r > bas_r else np.nan}
         # Variantes du stop (essai du 19/12/2026) : "" = règle actuelle (le plus bas des deux points),
         # "_2e" = sous le 2e point, "_3e" = sous le 3e point. Mêmes trades, même entrée, même objectif.
         for suffixe, sl in (("", stop), ("_2e", p2), ("_3e", p3)):
@@ -171,9 +175,12 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
     return out, rejets
 
 
-# Règle des 2 bougies essayée : (retour au 0,5, 3e touche)
-REGLES = {"non": (False, False), "retour": (True, False), "touche3": (False, True), "les-deux": (True, True)}
-TITRES = {"non": "", "retour": " — règle des 2 bougies pour le retour au 0,5",
+# Règles essayées (modeles_range.regle_par_fil) : 2 bougies pour le retour au 0,5 et / ou la 3e touche (20/12/2026),
+# liquidité de la 3e touche jusqu'au 0,5 au lieu du 0,25 (21/12/2026)
+REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
+          "les-deux": {"retour": True, "touche3": True}, "liquidite-0.5": {"liquidite": 0.5}}
+TITRES = {"non": "", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 0,5",
+          "retour": " — règle des 2 bougies pour le retour au 0,5",
           "touche3": " — règle des 2 bougies pour la 3e touche",
           "les-deux": " — règle des 2 bougies (retour au 0,5 et 3e touche : modèle tracé par le Zig Zag)"}
 
@@ -186,7 +193,7 @@ def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",)
     try:
         cache: dict = {}
         for g in regles:
-            mr.regle_par_fil(*REGLES[g])
+            mr.regle_par_fil(**REGLES[g])
             trades, rejets = res[g]
             for ln in sr.ranges_de_la_methode(actif, limite):
                 t, r = trades_de_la_ligne(actif, ln, cache)
@@ -399,9 +406,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                    help="secondes entre deux requêtes Alpaca (0,32 seul ; plus lent quand plusieurs passages tournent)")
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
-    p.add_argument("--deux-bougies", nargs="*", choices=list(REGLES), default=None,
-                   help="règle(s) des 2 bougies à essayer : retour, touche3, les-deux, non (seule : « les-deux ») ; "
-                        "plusieurs : un dossier par règle dans --sortie")
+    p.add_argument("--regles", "--deux-bougies", dest="deux_bougies", nargs="*", choices=list(REGLES), default=None,
+                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5 ; "
+                        "--deux-bougies seul : « les-deux » ; plusieurs : un dossier par règle dans --sortie")
     args = p.parse_args(argv)
     if args.deux_bougies is None:
         regles = ("non",)

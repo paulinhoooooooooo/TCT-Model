@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       deux_bougies:
-        description: "Essai rr : règle(s) des 2 bougies, séparées par des espaces (retour, touche3, les-deux, non) ; vide : règle actuelle"
+        description: "Essai rr : règle(s) séparées par des espaces (non, retour, touche3, les-deux, liquidite-0.5) ; vide : règle actuelle"
         type: string
         default: ""
 

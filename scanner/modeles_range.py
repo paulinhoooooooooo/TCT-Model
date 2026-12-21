@@ -90,9 +90,24 @@ DEUX_BOUGIES_TOUCHE3 = False
 _REGLE_FIL = threading.local()
 
 
-def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None) -> None:
-    """Règle des 2 bougies pour le fil en cours (None : celle du module)."""
-    _REGLE_FIL.retour, _REGLE_FIL.touche3 = retour, touche3
+def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
+                  liquidite: Optional[float] = None) -> None:
+    """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
+    3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE)."""
+    _REGLE_FIL.retour, _REGLE_FIL.touche3, _REGLE_FIL.liquidite = retour, touche3, liquidite
+
+
+def limite_liquidite() -> float:
+    """Jusqu'où la liquidité (et le BOS) de la 3e touche peut aller, depuis l'extrême : 0,25 = le quart du range
+    côté touche ; celle du fil, sinon celle du module."""
+    v = getattr(_REGLE_FIL, "liquidite", None)
+    return LIMITE_LIQUIDITE if v is None else v
+
+
+def niveau_cote(haut: float, bas: float, cote: str, fraction: float) -> float:
+    """Niveau à `fraction` du range depuis l'extrême du côté : 0,25 → 0,25 sous le haut (distribution), 0,25
+    au-dessus du bas (accumulation)."""
+    return haut - fraction * (haut - bas) if cote == "haut" else bas + fraction * (haut - bas)
 
 
 def regle_deux_bougies() -> tuple[bool, bool]:
@@ -100,7 +115,9 @@ def regle_deux_bougies() -> tuple[bool, bool]:
     r, t = getattr(_REGLE_FIL, "retour", None), getattr(_REGLE_FIL, "touche3", None)
     return (DEUX_BOUGIES_RETOUR if r is None else r), (DEUX_BOUGIES_TOUCHE3 if t is None else t)
 MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture ou clôture) sort de la déviation
-LIMITE_LIQUIDITE = 0.25  # le niveau de liquidité doit être entre 0 et 0,25 (ou 0,75 et 1)
+# Le niveau de liquidité visé par la 3e touche doit être entre 0 et 0,25 (ou 0,75 et 1) ; le BOS aussi. Essai du
+# 21/12/2026 (backtest seulement) : jusqu'au 0,5, maintenant que le stop est sous le 3e point.
+LIMITE_LIQUIDITE = 0.25
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
 TOUCHES_ALERTE = 2       # alerte à la 2e touche suivie d'un retour au milieu
 BAISSE_FORTE = 0.20      # alerte « après forte baisse » : baisse d'au moins 20 % en structure baissière (30 % jusqu'au 09/12/2026)
@@ -176,15 +193,16 @@ class Seuil:
         extrême, sans sortir du quart du range côté touche (17/12/2026) : entre le bas et 0,25 du bas
         (la moitié de la moitié basse), ou entre le haut et 0,25 du haut. Une zone qui dépasse ce quart
         ne compte pas (avant : elle devait seulement rester du bon côté du milieu)."""
-        quart = extreme + 2 * QUART_SEUIL * (milieu - extreme)     # 0,25 du range côté touche
+        def dedans(p: float, fraction: float) -> bool:
+            borne = extreme + 2 * fraction * (milieu - extreme)      # 0,25 du range côté touche (0,5 : le milieu)
+            return p >= borne if cote == "haut" else p <= borne
+
         prix = [extreme]
-        if self.zone is not None:
+        if self.zone is not None and dedans(self.zone.bas if cote == "haut" else self.zone.haut, QUART_SEUIL):
             prix.append(self.zone.bas if cote == "haut" else self.zone.haut)
-        if self.liquidite is not None:
+        if self.liquidite is not None and dedans(self.liquidite.prix, max(QUART_SEUIL, limite_liquidite())):
             prix.append(self.liquidite.prix)
-        if cote == "haut":
-            return min(p for p in prix if p >= quart)
-        return max(p for p in prix if p <= quart)
+        return min(prix) if cote == "haut" else max(prix)
 
 
 @dataclass
@@ -975,7 +993,8 @@ def seuil_cote(df: pd.DataFrame, ut: str, barres: SourceBarres, cote: str, barre
     fin_jambe = df.at[min(barre_milieu, len(df) - 1), "end"]
     limite = niv["0.25"] if cote == "haut" else niv["0.75"]
     zone = zone_offre_demande(barres, cascade, cote, debut, fin, meche_min, limite=limite)
-    liq = niveau_liquidite(barres, cascade, cote, debut, fin, fin_jambe, niv["0.5"], limite)
+    liq = niveau_liquidite(barres, cascade, cote, debut, fin, fin_jambe, niv["0.5"],
+                           niveau_cote(haut, bas, cote, limite_liquidite()))
     return Seuil(zone=zone, liquidite=liq)
 
 

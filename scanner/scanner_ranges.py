@@ -740,16 +740,17 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         b3 = barre_extreme_apres(hv, lv, c, milieu, cote)
         a_l_heure = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
                      and b3 - b2 <= b2 - b1)
-        bos = None
+        bos, cible3 = None, np.nan
         if a_l_heure:
             cible3 = seuil.prix(cote, rng.bas if cote == "bas" else rng.haut, milieu)
-            quart = mr.niveaux(rng.haut, rng.bas)["0.75" if cote == "bas" else "0.25"]   # 0,25 côté touche
+            quart = mr.niveau_cote(rng.haut, rng.bas, cote, mr.limite_liquidite())   # 0,25 côté touche
             bos = bos_de_la_3e_touche(actif, ut, df, cote, cible3, b2, c, quart)
             if bos is not None and bos.casse is not None:
                 jb = int(np.searchsorted(df["start"].values, np.datetime64(bos.casse.tz_convert("UTC").tz_localize(None)),
                                          side="right")) - 1
                 b3 = barre_extreme_apres(hv, lv, c, milieu, cote, jusqu_a=jb)
                 a_l_heure = b3 - b2 <= b2 - b1
+        ligne[f"{cote}_cible_touche3"] = cible3          # prix visé par la 3e touche (zone, liquidité ou extrême)
         prix_point = df["low"] if cote == "bas" else df["high"]
         p2 = float(prix_point.iloc[b2]) if b2 is not None else np.nan
         p3 = float(prix_point.iloc[b3]) if b3 is not None and c is not None else np.nan
