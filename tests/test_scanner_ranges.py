@@ -444,25 +444,25 @@ def test_notification_zone_touchee_a_r_r_3_et_approche():
     assert sum(c.count("• ") for _, c in msgs) == 40
 
 
-def test_stop_sous_le_2e_point_ou_le_3e_s_il_est_plus_bas():
-    # BE (range W) : 2e point 136,88, 3e point 170,91 : stop sous le 2e point, 15 % au-dessus = 157,41
-    assert sr.point_du_stop("bas", 136.88, 170.91) == 136.88
+def test_stop_sous_le_3e_point():
+    # 21/12/2026 : stop sous le 3e point, même s'il est plus haut que le 2e (BE, range W : 2e point 136,88,
+    # 3e point 170,91 : stop à 170,91, 15 % au-dessus = 196,55)
+    assert sr.point_du_stop("bas", 136.88, 170.91) == 170.91
     assert sr.point_du_stop("bas", 136.88, 130.0) == 130.0
-    assert sr.trop_loin_du_stop("bas", 182.10, 136.88) and not sr.trop_loin_du_stop("bas", 157.0, 136.88)
-    # distribution : stop au-dessus du plus haut des deux points
+    assert sr.trop_loin_du_stop("bas", 197.0, 170.91) and not sr.trop_loin_du_stop("bas", 182.10, 170.91)
+    # distribution : stop au-dessus du 3e point
     assert sr.point_du_stop("haut", 100.0, 110.0) == 110.0
+    assert sr.point_du_stop("haut", 110.0, 100.0) == 100.0
     assert sr.trop_loin_du_stop("haut", 95.0, 110.0) and not sr.trop_loin_du_stop("haut", 97.0, 110.0)
     assert not sr.trop_loin_du_stop("bas", np.nan, 100.0)
+    # 3e touche pas encore faite : le 2e point
+    assert sr.point_du_stop("bas", 136.88, np.nan) == 136.88
 
 
-def test_sl_trop_loin_quand_le_3e_point_est_plus_bas_que_le_2e():
-    # accumulation : 2e point à 100, 3e point à 90 (plus bas) ; au-delà de 103,5 (90 + 15 %) on n'affiche plus
-    assert not sr.sl_trop_loin("bas", 103.0, 100.0, 90.0)
-    assert sr.sl_trop_loin("bas", 104.0, 100.0, 90.0)
-    assert not sr.sl_trop_loin("bas", 130.0, 100.0, 105.0)     # 3e point plus haut que le 2e : pas concerné
-    # distribution (cryptos) : 3e point plus haut que le 2e, cours à plus de 15 % en dessous
-    assert sr.sl_trop_loin("haut", 95.0, 100.0, 110.0) and not sr.sl_trop_loin("haut", 97.0, 100.0, 110.0)
-    assert not sr.sl_trop_loin("bas", np.nan, 100.0, 90.0)
+def test_rr_avec_le_stop_sous_le_3e_point():
+    # entrée au BOS 120, objectif le haut du range 180 ; stop au 3e point 105 (le 2e à 100) : R:R 60 / 15 = 4
+    ln = {"bas_bos": 120.0, "bas_stop": sr.point_du_stop("bas", 100.0, 105.0), "haut": 180.0, "bas": 100.0}
+    assert sr.rr_du_modele(ln, "bas") == 4.0
 
 
 def test_note_dans_la_notification_meilleures_notes_en_haut():
