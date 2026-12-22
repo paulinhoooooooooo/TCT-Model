@@ -569,3 +569,45 @@ def test_note_moins_un_quand_la_liquidite_est_entre_0_25_et_0_5():
     assert sr.malus_cible("haut", 160.0, 200.0, 100.0) == 1.0      # distribution : 0,4 sous le haut
     assert sr.malus_cible("haut", 190.0, 200.0, 100.0) == 0.0
     assert sr.malus_cible("bas", np.nan, 200.0, 100.0) == 0.0
+
+
+def test_stop_trop_loin_mesure_au_bos():
+    # LINK 3D (22/12/2026) : cours 7,697, stop 6,71 (14,7 %), mais BOS 9,718 (45 % au-dessus) : trop loin
+    assert not sr.trop_loin_du_stop("bas", 7.697, 6.71)
+    assert sr.sl_trop_loin("bas", 7.697, 9.718, 6.71)
+    # FISV W : BOS 49,81, stop 45,88 (8,6 %) : gardé ; sans BOS, le cours seul compte
+    assert not sr.sl_trop_loin("bas", 48.72, 49.8112, 45.88)
+    assert not sr.sl_trop_loin("bas", 7.697, np.nan, 6.71)
+    # BOS cassé puis cours parti trop haut ; distribution
+    assert sr.sl_trop_loin("bas", 60.0, 49.8112, 45.88)
+    assert sr.sl_trop_loin("haut", 108.0, 90.0, 110.0) and not sr.sl_trop_loin("haut", 108.0, 100.0, 110.0)
+
+
+def _bougies_jour(debut, valeurs):
+    t = pd.date_range(debut, periods=len(valeurs), freq="D", tz="UTC")
+    return pd.DataFrame([dict(start=x, end=x + pd.Timedelta(days=1), open=o, high=h, low=l, close=c)
+                         for x, (o, h, l, c) in zip(t, valeurs)])
+
+
+def test_3e_point_suit_la_bougie_en_cours_de_la_vue():
+    # DHI W (22/12/2026) : 3e point 128,79 dans la semaine terminée, 127,78 le lundi suivant
+    vue = pd.DataFrame([dict(start=pd.Timestamp("2026-12-14", tz="UTC"), end=pd.Timestamp("2026-12-21", tz="UTC"),
+                             open=145.0, high=145.0, low=128.79, close=130.6)])
+    jour = _bougies_jour("2026-12-18", [(131.0, 132.0, 130.0, 130.6)] * 3 + [(129.6, 130.5, 127.78, 128.2)])
+    lundi = pd.Timestamp("2026-12-21", tz="UTC")
+    assert sr.point3_a_jour("bas", 128.79, vue, 0, jour, 150.0) == (127.78, lundi)
+    # rien de nouveau (ou pas de bougie D plus récente) : inchangé
+    assert sr.point3_a_jour("bas", 120.0, vue, 0, jour, 150.0) == (120.0, None)
+    assert sr.point3_a_jour("bas", 128.79, vue, 0, jour.iloc[:3], 150.0) == (128.79, None)
+    # prix déjà revenu au 0,5 après la touche : la touche est finie
+    assert sr.point3_a_jour("bas", 128.79, vue, 0, jour, 140.0) == (128.79, None)
+
+    def bos(prix, casse):
+        return mr.Bos("4h", prix, lundi, lundi, casse=casse)
+    # BOS déjà cassé avant : le 3e point ne bouge plus ; cassé ce jour-là : compte si le jour ouvre sous le BOS
+    assert sr.point3_a_jour("bas", 128.79, vue, 0, jour, 150.0, bos(133.0, lundi - pd.Timedelta(days=1)))[1] is None
+    assert sr.point3_a_jour("bas", 128.79, vue, 0, jour, 150.0, bos(130.0, lundi))[0] == 127.78
+    assert sr.point3_a_jour("bas", 128.79, vue, 0, jour, 150.0, bos(129.0, lundi))[0] == 128.79
+    # distribution : miroir
+    haut = _bougies_jour("2026-12-21", [(130.0, 146.0, 129.0, 131.0)])
+    assert sr.point3_a_jour("haut", 145.0, vue, 0, haut, 110.0) == (146.0, lundi)

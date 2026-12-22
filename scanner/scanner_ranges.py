@@ -620,7 +620,7 @@ def cours_actuel(df: pd.DataFrame, jour: Optional[pd.DataFrame]) -> float:
     return float(recentes["close"].iloc[-1]) if len(recentes) else float(df["close"].iloc[-1])
 
 
-SL_MAX = 0.15   # au-delà de 15 % entre le cours et le point du stop, le SL est trop loin
+SL_MAX = 0.15   # au-delà de 15 % entre l'entrée (le BOS) ou le cours et le point du stop, le SL est trop loin
 
 
 def point_du_stop(cote: str, point2: float, point3: float) -> float:
@@ -636,6 +636,37 @@ def trop_loin_du_stop(cote: str, cours: float, stop: float, sl_max: float = SL_M
     if any(isinstance(x, float) and math.isnan(x) for x in (cours, stop)) or stop <= 0 or cours <= 0:
         return False
     return cours / stop - 1 > sl_max if cote == "bas" else stop / cours - 1 > sl_max
+
+
+def sl_trop_loin(cote: str, cours: float, bos: float, stop: float) -> bool:
+    """Stop à plus de 15 % ? Mesuré depuis le prix d'entrée, le BOS (22/12/2026, comme dans le backtest), et depuis
+    le cours. Avant, seulement depuis le cours : LINK 3D du 22/12/2026 était affiché (cours 7,70, stop 6,71)
+    alors que son BOS (9,72) est 45 % au-dessus du stop."""
+    return trop_loin_du_stop(cote, cours, stop) or trop_loin_du_stop(cote, bos, stop)
+
+
+def point3_a_jour(cote: str, point3: float, df: pd.DataFrame, c: int, jour: Optional[pd.DataFrame], milieu: float,
+                  bos: Optional[mr.Bos] = None) -> tuple[float, Optional[pd.Timestamp]]:
+    """3e point avec les bougies D de la bougie en cours de la vue (22/12/2026) : si le prix est allé plus bas (plus
+    haut pour une distribution) depuis la dernière bougie terminée de la vue, avant la cassure du BOS et avant le
+    retour au 0,5, c'est le nouveau 3e point. DHI W du 22/12/2026 : 127,78 le 21/12, au lieu de 128,79 la semaine
+    d'avant. Le jour de la cassure compte seulement s'il s'ouvre avant le BOS (comme dans le backtest).
+    Renvoie (prix, début de la bougie D du nouveau point, ou None s'il n'a pas changé)."""
+    bas, quand = cote == "bas", None
+    suite = plus_recentes(df, jour)
+    vus = df.iloc[c:]
+    if suite.empty or ((vus["high"] >= milieu) if bas else (vus["low"] <= milieu)).any():
+        return point3, None
+    casse = bos.casse if bos is not None else None
+    for b in suite.itertuples():
+        if casse is not None and (b.start > casse or (b.start == casse
+                                                      and not (b.open < bos.prix if bas else b.open > bos.prix))):
+            break
+        if (b.low < point3) if bas else (b.high > point3):
+            point3, quand = float(b.low if bas else b.high), b.start
+        if (b.high >= milieu) if bas else (b.low <= milieu):
+            break
+    return point3, quand
 
 
 def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, cible: float, b2: int,
@@ -743,7 +774,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         # 3e touche faite à l'heure : le modèle reste affiché (18/12/2026). La touche est datée au point le plus
         # bas (ou le plus haut) qui suit, jusqu'au retour au 0,5 ou jusqu'à la cassure du BOS, qui fixe ce point
         # (règle 16 ; AXON 3D). BOS = sommet le plus bas après le plus haut, entre la 2e touche et le 3e point (19/12) ; cassé
-        # par une mèche. Caché si le cours est à plus de 15 % au-dessus du point du stop, le 3e point (21/12/2026 ;
+        # par une mèche. Caché si le BOS ou le cours est à plus de 15 % au-dessus du stop, le 3e point (22/12/2026 ;
         # avant : le plus bas du 2e et du 3e point). Le 0,25 ne sert plus qu'à la liquidité.
         c = s.complet
         hv, lv = df["high"].values, df["low"].values
@@ -751,7 +782,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         b3 = barre_extreme_apres(hv, lv, c, milieu, cote)
         a_l_heure = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
                      and b3 - b2 <= b2 - b1)
-        bos, cible3 = None, np.nan
+        bos, cible3, jour3 = None, np.nan, None
         if a_l_heure:
             cible3 = seuil.prix(cote, rng.bas if cote == "bas" else rng.haut, milieu)
             quart = mr.niveau_cote(rng.haut, rng.bas, cote, mr.limite_liquidite())   # 0,25 côté touche
@@ -767,6 +798,12 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         p3 = float(prix_point.iloc[b3]) if b3 is not None and c is not None else np.nan
         ligne[f"{cote}_touche2_prix"], ligne[f"{cote}_touche3_prix"] = p2, p3
         casse = bos is not None and bos.casse is not None
+        if a_l_heure:
+            p3, nouveau = point3_a_jour(cote, p3, df, c, jour, milieu, bos)
+            ligne[f"{cote}_touche3_prix"] = p3
+            if nouveau is not None and not casse:        # 3e point dans la bougie en cours de la vue
+                b3, jour3 = len(df), nouveau
+                a_l_heure = b3 - b2 <= b2 - b1
         stop = point_du_stop(cote, p2, p3)
         ligne[f"{cote}_stop"] = stop
         ligne[f"{cote}_bos"] = bos.prix if bos else np.nan
@@ -776,15 +813,17 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         # version A (essai du 19/12/2026) : le BOS doit casser avant la fin du temps (2e touche + écart 1re → 2e)
         ligne[f"{cote}_bos_hors_temps"] = bool(a_l_heure and bos is not None and not casse
                                                and len(df) - 1 - b2 > b2 - b1)
-        trop_loin = a_l_heure and trop_loin_du_stop(cote, dernier, stop)
+        trop_loin = a_l_heure and sl_trop_loin(cote, dernier, bos.prix if bos else np.nan, stop)
         ligne[f"{cote}_sl_trop_loin"] = trop_loin
         touchee = a_l_heure and not trop_loin
         ligne[f"{cote}_touche3_en_cours"] = touchee
-        ligne[f"{cote}_touche3_date"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
+        date3 = ("" if b3 is None else _quand(df, b3, ut, actif.crypto) if jour3 is None
+                 else jour3.tz_convert("UTC" if actif.crypto else NY).strftime("%d/%m/%y"))
+        ligne[f"{cote}_touche3_date"] = date3
         if touchee:
             ligne[f"{cote}_chance_3e"] = 1.0
             ligne[f"{cote}_note"] = max(0.0, note_touche_faite(e, b3 - b2, gain) - malus_cible(cote, cible3, rng.haut, rng.bas))
-        ligne[f"{cote}_complet_le"] = _quand(df, b3, ut, actif.crypto) if b3 is not None else ""
+        ligne[f"{cote}_complet_le"] = date3
         ligne[f"{cote}_retour_milieu"] = s.arme
         ligne[f"{cote}_alerte_le"] = _jour_iso(df.at[s.alerte, "end"]) if s.alerte is not None else ""
         ligne[f"{cote}_alerte_ts"] = df.at[s.alerte, "end"] if s.alerte is not None else None

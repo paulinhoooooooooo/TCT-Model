@@ -472,3 +472,13 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     Backtest du 19/12/2026 (117 actifs au hasard sur 535, 2 ans, 244 trades, `backtest_rr.py`) : R:R ≥ 3 : 47 %
     de réussite, +1,13 R par trade ; R:R ≥ 2 : 43 %, +0,79 R ; entre 2 et 3 seulement : 34 %, +0,13 R. Stop :
     sous le plus bas des 2e et 3e points (sous le 2e point seul, ou sous le 3e seul, c'est moins bon).
+35. **Stop sous le 3e point, limite de 15 % mesurée au BOS, 3e point suivi chaque jour (21 et 22/12/2026)**
+    (`point_du_stop`, `sl_trop_loin`, `point3_a_jour`). Remplace la règle 24 et le « point du stop » des règles
+    26 et 34.
+    - Le stop se place sous le **3e point**, même s'il est plus haut que le 2e (21/12/2026).
+    - Modèle caché si le **BOS** (le prix d'entrée) ou le cours est à plus de 15 % au-dessus du stop. Avant : le
+      cours seulement, alors que le backtest mesurait déjà au BOS. Exemple LINK 3D : cours 7,70, stop 6,71
+      (14,7 %), mais BOS 9,72 (45 %) : caché.
+    - Si le prix va plus bas pendant la bougie en cours de la vue (W, 5D, 3D, 2D), avant la cassure du BOS et le
+      retour au 0,5, ce plus bas devient le 3e point le jour même. Exemple DHI W : 127,78 le 21/12 (avant :
+      128,79 jusqu'à la fin de la semaine), R:R 6,5 au lieu de 8.
