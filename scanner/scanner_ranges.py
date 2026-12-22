@@ -1448,6 +1448,7 @@ def message_bos(modeles: list[dict], veille: Optional[set] = None, lien: Optiona
 
 NOTE_MIN_ESSAI = 4.0      # modèles à 4/5 ou plus seulement
 RR_MIN = 3.0              # 🎯 seulement si le trade a un R:R d'au moins 3 (backtest du 19/12/2026)
+GAIN_MAX = 0.50           # 🎯 seulement si le gain visé (du BOS à l'objectif) est d'au plus 50 % (22/12/2026)
 
 
 def rr_du_modele(ln: dict, cote: Optional[str]) -> float:
@@ -1486,14 +1487,14 @@ def etape_a(ln: dict) -> Optional[str]:
 
 def version_a(modeles: list[dict]) -> dict:
     """{"zone": […], "approche": […]} : modèles à 4/5 ou plus. 🎯 zone touchée (BOS pas encore cassé, encore dans
-    le temps) seulement si son R:R est d'au moins 3 ; 👀 en approche (pas encore de BOS, donc pas de R:R). Une
+    le temps) seulement si son R:R est d'au moins 3 et son gain visé d'au plus 50 % (22/12/2026) ; 👀 en approche (pas encore de BOS, donc pas de R:R). Une
     fois le BOS cassé, le modèle n'est plus envoyé (19/12/2026, soir)."""
     out = {"zone": [], "approche": []}
     for ln in modeles:
         cote, e = cote_modele(ln), etape_a(ln)
         if e not in out or not _note(ln, cote) >= NOTE_MIN_ESSAI:
             continue
-        if e == "zone" and not rr_du_modele(ln, cote) >= RR_MIN:
+        if e == "zone" and not (rr_du_modele(ln, cote) >= RR_MIN and _gain_du_modele(ln, cote) <= GAIN_MAX):
             continue
         out[e].append(ln)
     return out
@@ -1611,7 +1612,8 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             lignes.append(ligne)
             modeles.append(ln)
     pied = (f"Modèles à 4/5 ou plus. 🎯 la zone (liquidité, zone de demande ou bas du range) est touchée et le BOS "
-            f"n'est pas encore cassé ; gardé seulement si le R:R est d'au moins {_rr_txt(RR_MIN)} : entrée au BOS, "
+            f"n'est pas encore cassé ; gardé seulement si le R:R est d'au moins {_rr_txt(RR_MIN)} et le gain visé d'au "
+            f"plus {GAIN_MAX * 100:.0f} % : entrée au BOS, "
             "stop sous le 3e point, objectif l'autre côté du range. Liquidité visée jusqu'au 0,5 (note - 1 au-delà "
             "du 0,25). Le BOS doit casser "
             "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite. Une fois "

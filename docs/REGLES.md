@@ -482,3 +482,8 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     - Si le prix va plus bas pendant la bougie en cours de la vue (W, 5D, 3D, 2D), avant la cassure du BOS et le
       retour au 0,5, ce plus bas devient le 3e point le jour même. Exemple DHI W : 127,78 le 21/12 (avant :
       128,79 jusqu'à la fin de la semaine), R:R 6,5 au lieu de 8.
+36. **🎯 : gain visé d'au plus 50 % (22/12/2026)** (`GAIN_MAX`, `version_a`). Mesuré du BOS à l'objectif (l'autre
+    côté du range). Au-dessus, le modèle n'est pas envoyé ; si un autre range de l'actif a la même 3e touche et
+    vise moins de 50 %, c'est lui qui est envoyé. Les 👀 ne sont pas concernés (pas encore de BOS).
+    Backtest (536 actifs, 2 ans, R:R ≥ 3) : aucun trade gagné au-dessus de 50 % (1 trade ; 4 dans le backtest
+    d'avant), gain total inchangé (+2 251 $ contre +2 212 $). Exemple LINK 3D : 9,72 → 23,73 (+144 %) : pas envoyé.

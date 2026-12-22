@@ -505,8 +505,10 @@ def test_euro_stoxx_50_par_ses_cotations_de_new_york():
     assert not set(europe) & set(pd.read_csv(sr.SP500_SECOURS)["symbole"])   # pas en double avec le S&P 500
 
 
-def test_notification_meme_3e_touche_une_seule_ligne():
+def test_notification_meme_3e_touche_une_seule_ligne(monkeypatch):
     # SMCI du 20/12/2026 : 3 ranges W, même 3e touche (20,76) et même BOS ; on garde celui qui vise le plus haut
+    # (sans la limite de 50 % de gain du 22/12/2026, testée à part : ces ranges visent plus de 100 %)
+    monkeypatch.setattr(sr, "GAIN_MAX", np.inf)
     maintenant = pd.Timestamp("2026-12-20 01:00", tz="UTC")
     base = {"actif": "SMCI", "nom": "Supermicro", "classe": "action", "ut": "W", "type_range": "baisse",
             "vivant": True, "taille": 0.3, "haut_touches": 1, "bas_touches": 3, "bas_retour_milieu": False,
@@ -611,3 +613,29 @@ def test_3e_point_suit_la_bougie_en_cours_de_la_vue():
     # distribution : miroir
     haut = _bougies_jour("2026-12-21", [(130.0, 146.0, 129.0, 131.0)])
     assert sr.point3_a_jour("haut", 145.0, vue, 0, haut, 110.0) == (146.0, lundi)
+
+
+def test_notification_pas_plus_de_50_pour_cent_de_gain_vise():
+    # 22/12/2026 : 🎯 gardé si le gain du BOS à l'objectif est d'au plus 50 % (LINK 3D : 9,718 -> 23,73 = +144 %)
+    maintenant = pd.Timestamp("2026-12-22 01:00", tz="UTC")
+    base = {"actif": "LINK/USDT", "nom": "Chainlink", "classe": "crypto", "ut": "3D", "type_range": "baisse",
+            "vivant": True, "taille": 0.3, "haut_touches": 1, "bas_touches": 3, "bas_retour_milieu": False,
+            "haut_retour_milieu": False, "bas_alerte_ts": maintenant, "haut_alerte_ts": None, "bas_note": 4.5,
+            "bas_touche3_en_cours": True, "bas_touche3_date": "15/12/26", "bas_touche3_prix": 95.0, "bas_bos": 100.0,
+            "bas_stop": 95.0, "bas_bos_casse_le": "", "cours": 98.0, "bas": 95.0, "range_premier": "haut",
+            "range_bas_date": "10/10/25", "debut_impulsion": "2025-10-07", "fin_impulsion": "2025-10-10"}
+    trop = dict(base, haut=151.0, range_haut_date="07/10/25")
+    pile = dict(base, haut=150.0, range_haut_date="13/10/25", debut_impulsion="2025-10-13")
+    assert sr.version_a([trop])["zone"] == [] and sr.version_a([pile])["zone"] == [pile]
+    # même 3e touche : le range qui vise moins de 50 % prend la place, l'autre n'est pas cité
+    (titre, corps), = sr.messages_version_a(sr.version_a([trop, pile]))
+    assert titre.startswith("Modèles TCT : 1 ") and "13/10/25" in corps and "07/10/25" not in corps
+    assert "gain visé d'au plus 50 %" in corps
+    # distribution : BOS 100, objectif le bas (45 : 55 % ; 55 : 45 %)
+    vente = dict(base, haut=105.0, haut_touches=3, bas_touches=1, haut_touche3_en_cours=True, haut_note=4.5,
+                 bas_touche3_en_cours=False, haut_alerte_ts=maintenant, bas_alerte_ts=None, haut_bos=100.0,
+                 haut_stop=105.0, haut_bos_casse_le="", bas_bos=np.nan, range_haut_date="07/10/25")
+    assert sr.version_a([dict(vente, bas=45.0)])["zone"] == [] and len(sr.version_a([dict(vente, bas=55.0)])["zone"]) == 1
+    # 👀 : pas encore de BOS, donc pas de limite
+    approche = dict(trop, bas_touches=2, bas_touche3_en_cours=False, bas_retour_milieu=True, bas_bos=np.nan)
+    assert len(sr.version_a([approche])["approche"]) == 1
