@@ -1288,10 +1288,9 @@ def modeles_bos(modeles: list[dict]) -> list[dict]:
     return out
 
 
-def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "", hier: float = np.nan, autres: str = "") -> str:
-    """Ligne de notification (11/12/2026) : seulement le bas et le haut du range, et la note.
-    « • 🆕 ABT (Abbott Laboratories) · bas 28/10/26 → haut 05/11/26 · note 4/5 » ; « distribution »
-    seulement pour une distribution (les actions sont toujours en accumulation)."""
+def _sens_et_touche(ln: dict, cote: Optional[str]) -> tuple[str, str]:
+    """(« · distribution · vue W », « · 3e touche faite le 14/12/26 · BOS 49,81 ») ; « distribution » seulement
+    pour une distribution (les actions sont toujours en accumulation)."""
     sens = " · distribution" if cote == "haut" else ""
     if ln.get("ut") not in (None, "D"):
         sens += f" · vue {ln['ut']}"                 # méthode du 17/12/2026 : la vue du range
@@ -1302,12 +1301,46 @@ def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "", hier: float =
             faite += f" · BOS cassé le {ln[f'{cote}_bos_casse_le'][:5]}"
         elif not (isinstance(ln.get(f"{cote}_bos"), float) and math.isnan(ln[f"{cote}_bos"])) and ln.get(f"{cote}_bos") is not None:
             faite += f" · BOS {_p(ln[f'{cote}_bos'])}"
+    return sens, faite
+
+
+def _note_d_hier(ln: dict, cote: Optional[str], hier: float) -> str:
+    """« (hier 3/5) » si la note a changé depuis hier."""
     n = _note(ln, cote)
-    avant = ""
-    if not (isinstance(hier, float) and math.isnan(hier)) and not math.isnan(n) and n != hier:
-        avant = f" (hier {_note_txt({'x_note': hier}, 'x', '').replace('note ', '')})"
+    if (isinstance(hier, float) and math.isnan(hier)) or math.isnan(n) or n == hier:
+        return ""
+    return f" (hier {_note_txt({'x_note': hier}, 'x', '').replace('note ', '')})"
+
+
+def ligne_courte(ln: dict, cote: Optional[str], nouveau: str = "", hier: float = np.nan) -> str:
+    """Ligne de notification (11/12/2026) : seulement le bas et le haut du range, et la note.
+    « • 🆕 ABT (Abbott Laboratories) · bas 28/10/26 → haut 05/11/26 · note 4/5 »."""
+    sens, faite = _sens_et_touche(ln, cote)
     return (f"• {nouveau}{ln['actif'].split('/')[0]} ({ln.get('nom') or nom(ln['actif'])}){sens} · "
-            f"{_range_txt(ln).replace('range : ', '')}{autres}{faite}{_note_txt(ln, cote)}{avant}")
+            f"{_range_txt(ln).replace('range : ', '')}{faite}{_note_txt(ln, cote)}{_note_d_hier(ln, cote, hier)}")
+
+
+def gras(texte: str) -> str:
+    """Lettres et chiffres en gras Unicode (« DHI » -> « 𝗗𝗛𝗜 ») : s'affiche en gras sur tous les téléphones, même
+    là où ntfy ne met pas en forme le Markdown."""
+    def lettre(c):
+        for debut, fin, gras_debut in (("A", "Z", 0x1D5D4), ("a", "z", 0x1D5EE), ("0", "9", 0x1D7EC)):
+            if debut <= c <= fin:
+                return chr(gras_debut + ord(c) - ord(debut))
+        return c
+    return "".join(map(lettre, texte))
+
+
+def fiche(ln: dict, cote: Optional[str], nouveau: str = "", hier: float = np.nan, autres: str = "",
+          rr: str = "") -> str:
+    """Fiche de notification (22/12/2026) : le nom en gras et la note seuls sur la 1re ligne, le détail dessous.
+    « 🆕 𝗗𝗛𝗜 · D. R. Horton · 5,5/5
+      vue W · bas sem. 18/05/26 → haut sem. 22/06/26 · 3e touche faite le 21/12/26 · BOS 133,35 · R:R 6,5 »."""
+    sens, faite = _sens_et_touche(ln, cote)
+    tete = (f"{nouveau}{gras(ln['actif'].split('/')[0])} · {ln.get('nom') or nom(ln['actif'])}"
+            f"{_note_txt(ln, cote).replace('note ', '')}{_note_d_hier(ln, cote, hier)}")
+    detail = f"{sens} · {_range_txt(ln).replace('range : ', '')}{autres}{faite}{rr}"
+    return f"{tete}\n{detail.removeprefix(' · ')}"
 
 
 def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[str], titre: str, pied: str,
@@ -1500,26 +1533,27 @@ def version_a(modeles: list[dict]) -> dict:
     return out
 
 
-def _decouper(titre: str, lignes: list[str], pied: str, lien: Optional[str],
+def _decouper(titre: str, blocs: list[str], pied: str, lien: Optional[str],
               max_octets: int = 3700) -> list[tuple[str, str]]:
-    """Messages d'au plus `max_octets` octets ; la légende et le lien du rapport à la fin du 1er."""
+    """Messages d'au plus `max_octets` octets, une ligne vide entre les blocs, sans jamais couper un bloc ; la
+    légende et le lien du rapport à la fin du 1er."""
     if lien:
         pied += f"\nRapport complet : {lien}"
-    if not lignes:
+    if not blocs:
         return [(titre, pied)]
     paquets, courant = [], []
-    for ligne in lignes:
+    for bloc in blocs:
         limite = max_octets - (len(("\n\n" + pied).encode()) if not paquets else 0)
-        if courant and len("\n".join(courant + [ligne]).encode()) > limite:
+        if courant and len("\n\n".join(courant + [bloc]).encode()) > limite:
             paquets.append(courant)
             courant = []
-        courant.append(ligne)
+        courant.append(bloc)
     paquets.append(courant)
     n = len(paquets)
     out = []
     for k, paquet in enumerate(paquets, 1):
         t = titre if n == 1 else (titre.replace(" : ", f" ({k}/{n}) : ", 1) if k == 1 else f"{titre.split(' : ')[0]} ({k}/{n})")
-        out.append((t, "\n".join(paquet) + ("\n\n" + pied if k == 1 else "")))
+        out.append((t, "\n\n".join(paquet) + ("\n\n" + pied if k == 1 else "")))
     return out
 
 
@@ -1593,23 +1627,24 @@ def _autres_debuts(garde: dict, autres: list[dict]) -> str:
 
 def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optional[str] = None,
                        max_octets: int = 3700, notes_hier: Optional[dict] = None) -> list[tuple[str, str]]:
-    """Notification de la nuit : 🎯 zone touchée à R:R 3 ou plus (avec son R:R), puis 👀 en approche."""
+    """Notification de la nuit : 🎯 zone touchée à R:R 3 ou plus (avec son R:R), puis 👀 en approche ; une fiche
+    par trade."""
     veille, notes_hier = veille or set(), notes_hier or {}
-    lignes, modeles = [], []
+    blocs, modeles = [], []
     for cle, entete in (("zone", f"🎯 Zone touchée, BOS pas encore cassé, R:R ≥ {_rr_txt(RR_MIN)}"),
                         ("approche", "👀 Zone bientôt touchée")):
         if not etapes.get(cle):
             continue
-        # une ligne par trade (20/12/2026) : 🎯 même 3e touche ; 👀 (pas encore de 3e touche) même 2e touche
+        # une fiche par trade (20/12/2026) : 🎯 même 3e touche ; 👀 (pas encore de 3e touche) même 2e touche
         groupes = regrouper_meme_touche(etapes[cle], 3 if cle == "zone" else 2)
-        lignes.append(f"{entete} ({len(groupes)})")
+        tete = f"{entete} ({len(groupes)})\n\n"       # avec la 1re fiche : jamais seul en bas d'un message
         for ln, autres in sorted(groupes, key=lambda g: _ordre_note(g[0])):
             cote = cote_modele(ln)
             nouveau = "🆕 " if all(cle_range(x) not in veille for x in [ln] + autres) else ""
-            ligne = ligne_courte(ln, cote, nouveau, notes_hier.get(cle_range(ln), np.nan), _autres_debuts(ln, autres))
-            if cle == "zone":
-                ligne += f" · R:R {_rr_txt(rr_du_modele(ln, cote))}"
-            lignes.append(ligne)
+            rr = f" · R:R {_rr_txt(rr_du_modele(ln, cote))}" if cle == "zone" else ""
+            blocs.append(tete + fiche(ln, cote, nouveau, notes_hier.get(cle_range(ln), np.nan),
+                                      _autres_debuts(ln, autres), rr))
+            tete = ""
             modeles.append(ln)
     pied = (f"Modèles à 4/5 ou plus. 🎯 la zone (liquidité, zone de demande ou bas du range) est touchée et le BOS "
             f"n'est pas encore cassé ; gardé seulement si le R:R est d'au moins {_rr_txt(RR_MIN)} et le gain visé d'au "
@@ -1618,11 +1653,11 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             "du 0,25). Le BOS doit casser "
             "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite. Une fois "
             "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche (🎯) ou la même 2e "
-            "touche (👀) : une seule ligne, celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
+            "touche (👀) : une seule fiche, celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
     if not modeles:
         return _decouper("Modèles TCT : aucun à 4/5 ou plus", [], pied, lien, max_octets)
     k = sum(cle_range(ln) not in veille for ln in modeles)
-    return _decouper(f"Modèles TCT : {len(modeles)} (dont {k} 🆕)", lignes, pied, lien, max_octets)
+    return _decouper(f"Modèles TCT : {len(modeles)} (dont {k} 🆕)", blocs, pied, lien, max_octets)
 
 
 def ordre_d_envoi(messages: list) -> list:

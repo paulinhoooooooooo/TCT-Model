@@ -487,3 +487,7 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     vise moins de 50 %, c'est lui qui est envoyé. Les 👀 ne sont pas concernés (pas encore de BOS).
     Backtest (536 actifs, 2 ans, R:R ≥ 3) : aucun trade gagné au-dessus de 50 % (1 trade ; 4 dans le backtest
     d'avant), gain total inchangé (+2 251 $ contre +2 212 $). Exemple LINK 3D : 9,72 → 23,73 (+144 %) : pas envoyé.
+37. **Notification : une fiche par action (22/12/2026)** (`fiche`, `gras`). Le nom en gras, l'entreprise et la note
+    sur une ligne ; la vue, le range, la 3e touche, le BOS et le R:R sur la suivante ; une ligne vide entre les
+    fiches. Une fiche n'est jamais coupée entre deux messages. Le gras est fait de lettres Unicode, lisibles sur
+    tous les téléphones (un nom copié-collé depuis la notification peut donc ne pas être trouvé ailleurs).

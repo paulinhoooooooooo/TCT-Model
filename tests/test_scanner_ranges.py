@@ -432,16 +432,26 @@ def test_notification_zone_touchee_a_r_r_3_et_approche():
     assert [[m["actif"] for m in etapes[k]] for k in ("zone", "approche")] == [["ZONE"], ["AOS", "LOIN"]]
     (titre, corps), = sr.messages_version_a(etapes, lien="https://exemple")
     assert titre == "Modèles TCT : 3 (dont 3 🆕)"
-    assert corps.split("\n")[:3] == ["🎯 Zone touchée, BOS pas encore cassé, R:R ≥ 3 (1)",
-                                     "• 🆕 ZONE (A. O. Smith) · bas 07/04/26 → haut 12/05/26 · 3e touche faite le "
-                                     "14/12/26 · BOS 105,00 · note 5/5 · R:R 5",
-                                     "👀 Zone bientôt touchée (2)"]
+    # une fiche par action (22/12/2026) : le nom en gras et la note sur leur ligne, le détail dessous
+    assert corps.split("\n")[:8] == ["🎯 Zone touchée, BOS pas encore cassé, R:R ≥ 3 (1)", "",
+                                     "🆕 𝗭𝗢𝗡𝗘 · A. O. Smith · 5/5",
+                                     "bas 07/04/26 → haut 12/05/26 · 3e touche faite le 14/12/26 · BOS 105,00 · R:R 5",
+                                     "", "👀 Zone bientôt touchée (2)", "", "🆕 𝗔𝗢𝗦 · A. O. Smith · 4,5/5"]
     assert "Rapport complet : https://exemple" in corps
     assert sr.messages_version_a({"zone": [], "approche": []})[0][0] == "Modèles TCT : aucun à 4/5 ou plus"
     beaucoup = [dict(base, actif=f"A{k:02d}") for k in range(40)]
     msgs = sr.messages_version_a(sr.version_a(beaucoup), max_octets=1000)
     assert len(msgs) > 1 and all(len(c.encode()) <= 1000 for _, c in msgs)
-    assert sum(c.count("• ") for _, c in msgs) == 40
+    assert sum(c.count("🆕 ") for _, c in msgs) == 40
+    assert all(c.count(" · 4,5/5\nbas 07/04/26 → haut 12/05/26") == c.count("🆕 ") for _, c in msgs)   # fiches entières
+    # note changée depuis hier
+    (_, corps), = sr.messages_version_a(sr.version_a([base]), notes_hier={sr.cle_range(base): 4.0})
+    assert "𝗔𝗢𝗦 · A. O. Smith · 4,5/5 (hier 4/5)\n" in corps
+
+
+def test_nom_en_gras():
+    assert sr.gras("DHI") == "𝗗𝗛𝗜" and sr.gras("BRK.B") == "𝗕𝗥𝗞.𝗕" and sr.gras("1INCH") == "𝟭𝗜𝗡𝗖𝗛"
+    assert sr.gras("az") == "𝗮𝘇"
 
 
 def test_stop_sous_le_3e_point():
@@ -527,17 +537,15 @@ def test_notification_meme_3e_touche_une_seule_ligne(monkeypatch):
     etapes = sr.version_a([r1, r2, r3, autre])
     (titre, corps), = sr.messages_version_a(etapes)
     assert titre == "Modèles TCT : 2 (dont 2 🆕)"
-    lignes = corps.split("\n")
-    assert lignes[0] == "🎯 Zone touchée, BOS pas encore cassé, R:R ≥ 3 (2)"
-    assert lignes[1] == ("• 🆕 SMCI (Supermicro) · vue W · bas sem. 03/02/25 → haut sem. 18/02/25 (autres débuts de "
-                         "range : sem. 18/02/25, sem. 07/04/25) · 3e touche faite le sem. 07/12/26 · BOS 26,74 · "
-                         "note 4,5/5 · R:R 5,5")
-    assert "(autre" not in lignes[2] and "BOS 27,52" in lignes[2]
+    blocs = corps.split("\n\n")
+    assert blocs[0] == "🎯 Zone touchée, BOS pas encore cassé, R:R ≥ 3 (2)"
+    assert blocs[1] == ("🆕 𝗦𝗠𝗖𝗜 · Supermicro · 4,5/5\nvue W · bas sem. 03/02/25 → haut sem. 18/02/25 (autres débuts de "
+                        "range : sem. 18/02/25, sem. 07/04/25) · 3e touche faite le sem. 07/12/26 · BOS 26,74 · R:R 5,5")
+    assert "(autre" not in blocs[2] and "BOS 27,52" in blocs[2]
     # même 3e touche dans une autre vue, qui vise plus haut : c'est elle qui est gardée, la vue des autres est dite
     (_, corps), = sr.messages_version_a(sr.version_a([r1, r3d]), veille={sr.cle_range(r1)})
-    l1 = corps.split("\n")[1]
-    assert l1.startswith("• SMCI (Supermicro) · vue 3D · haut 23/06/26 → bas 23/07/26 (autre début de range : "
-                         "sem. 03/02/25 en W)")                   # pas 🆕 : le trade était déjà là hier
+    assert corps.split("\n\n")[1].startswith(                     # pas 🆕 : le trade était déjà là hier
+        "𝗦𝗠𝗖𝗜 · Supermicro · 4/5\nvue 3D · haut 23/06/26 → bas 23/07/26 (autre début de range : sem. 03/02/25 en W)")
 
 
 def test_notification_approche_meme_2e_touche_une_seule_ligne():
@@ -556,11 +564,11 @@ def test_notification_approche_meme_2e_touche_une_seule_ligne():
     autre = dict(r1, actif="TXT", nom="Textron")                  # autre actif : à part
     (titre, corps), = sr.messages_version_a(sr.version_a([r1, r2, autre]))
     assert titre == "Modèles TCT : 2 (dont 2 🆕)"
-    lignes = corps.split("\n")
-    assert lignes[0] == "👀 Zone bientôt touchée (2)"
-    assert lignes[1] == ("• 🆕 PHM (PulteGroup) · vue W · bas sem. 18/05/26 → haut sem. 22/06/26 (autre début de "
-                         "range : sem. 20/04/26) · note 4,5/5")
-    assert lignes[2].startswith("• 🆕 TXT (Textron)") and "(autre" not in lignes[2]
+    blocs = corps.split("\n\n")
+    assert blocs[0] == "👀 Zone bientôt touchée (2)"
+    assert blocs[1] == ("🆕 𝗣𝗛𝗠 · PulteGroup · 4,5/5\nvue W · bas sem. 18/05/26 → haut sem. 22/06/26 (autre début de "
+                        "range : sem. 20/04/26)")
+    assert blocs[2].startswith("🆕 𝗧𝗫𝗧 · Textron · ") and "(autre" not in blocs[2]
 
 
 def test_note_moins_un_quand_la_liquidite_est_entre_0_25_et_0_5():
