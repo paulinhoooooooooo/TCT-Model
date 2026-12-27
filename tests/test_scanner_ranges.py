@@ -449,6 +449,46 @@ def test_notification_zone_touchee_a_r_r_3_et_approche():
     assert "𝗔𝗢𝗦 · A. O. Smith · 4,5/5 (hier 4/5)\n" in corps
 
 
+def test_vix_en_haut_de_la_notification(monkeypatch):
+    lundi = pd.Timestamp("2026-12-28 05:42", tz="UTC")
+    cboe = b"DATE,OPEN,HIGH,LOW,CLOSE\n12/23/2026,17.26,17.5,15.68,15.68\n12/24/2026,15.68,15.69,14.69,14.82\n"
+    fred = b"observation_date,VIXCLS\n2026-12-23,15.68\n2026-12-24,.\n"
+    jeudi = pd.Timestamp("2026-12-24")
+    assert sr.lire_vix(cboe, "DATE", "CLOSE", lundi) == (jeudi, 14.82)
+    assert sr.lire_vix(fred, "observation_date", "VIXCLS", lundi) == (pd.Timestamp("2026-12-23"), 15.68)
+    # séance du jour pas encore finie : la veille ; clôture trop ancienne : rien
+    assert sr.lire_vix(cboe, "DATE", "CLOSE", pd.Timestamp("2026-12-24 18:00", tz="UTC"))[1] == 15.68
+    with pytest.raises(ValueError):
+        sr.lire_vix(cboe, "DATE", "CLOSE", pd.Timestamp("2027-01-15 05:42", tz="UTC"))
+
+    # Cboe en panne : FRED ; les deux en panne : pas de VIX, la notification part quand même
+    pannes = {"cboe"}
+
+    def telecharger(url):
+        if any(p in url for p in pannes):
+            raise TimeoutError(url)
+        return fred if "fred" in url else cboe
+    monkeypatch.setattr(sr, "_telecharger_vix", telecharger)
+    assert sr.vix_de_la_veille(lundi)[1] == 15.68
+    pannes.add("fred")
+    assert sr.vix_de_la_veille(lundi) is None and sr.ligne_vix(None) == ""
+    pannes.clear()
+    ligne = sr.ligne_vix(sr.vix_de_la_veille(lundi))
+    assert ligne == "📊 VIX : 𝟭𝟰,𝟴 (clôture du 24/12)"
+    assert sr.ligne_vix((jeudi, 25.0)).endswith("\nÀ 25 ou plus, les schémas ont mieux réussi sur 10 ans.")
+
+    base = {"actif": "AOS", "ut": "W", "type_range": "accumulation", "range_premier": "bas", "vivant": True,
+            "range_bas_date": "07/04/26", "range_haut_date": "12/05/26", "bas_touches": 2, "bas_retour_milieu": True,
+            "bas_note": 4.5, "haut": 120.0, "bas": 100.0, "debut_impulsion": "07/04/26", "fin_impulsion": "12/05/26"}
+    etapes = {"zone": [], "approche": [dict(base, actif=f"A{k:02d}") for k in range(40)]}
+    monkeypatch.setattr(sr, "cote_modele", lambda ln: "bas")
+    msgs = sr.messages_version_a(etapes, max_octets=1000, entete_vix=ligne)
+    assert msgs[0][1].startswith(ligne + "\n\n👀 Zone bientôt touchée (40)\n\n")
+    assert sum("VIX" in c for _, c in msgs) == 1 and all(len(c.encode()) <= 1000 for _, c in msgs)
+    vide = sr.messages_version_a({"zone": [], "approche": []}, entete_vix=ligne)
+    assert len(vide) == 1 and vide[0][1].startswith(ligne + "\n\nModèles à 4/5 ou plus.")
+
+
 def test_nom_en_gras():
     assert sr.gras("DHI") == "𝗗𝗛𝗜" and sr.gras("BRK.B") == "𝗕𝗥𝗞.𝗕" and sr.gras("1INCH") == "𝟭𝗜𝗡𝗖𝗛"
     assert sr.gras("az") == "𝗮𝘇"
