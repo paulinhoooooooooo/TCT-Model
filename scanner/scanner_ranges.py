@@ -876,10 +876,11 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
     return lignes
 
 
-def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp) -> list[dict]:
+def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp, recul: int = ms.RECUL) -> list[dict]:
     """Méthode du 17/12/2026 (sans BOS, methode_simple.py) : baisse (ou hausse) de plus de 10 %, range du
     point le plus bas (ou haut) au rebond, validé au retour au 0,5, suivi sur la vue la plus haute où il
-    reste visible. Vivants, ou morts depuis moins de `limite`."""
+    reste visible. Vivants, ou morts depuis moins de `limite`. `recul` : bougies D où l'on cherche le premier
+    point (backtest sur plus de 2 ans)."""
     series = {ut: actif.serie(ut) for ut in ms.VUES}
     series["4h"] = actif.serie("4h")                 # ordre dans une bougie D (retour au 0,5 par la mèche)
 
@@ -896,7 +897,7 @@ def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp) -> list[dict]:
         return recalcul
 
     lignes = []
-    for ut, rng, ampleur in ms.ranges_methode(series, seuils_vue, recalcul_vue):
+    for ut, rng, ampleur in ms.ranges_methode(series, seuils_vue, recalcul_vue, recul):
         df = series[ut]
         if rng.vivant or df.at[rng.mort, "end"] >= limite:
             ln = decrire(actif, ut, df, rng)

@@ -36,6 +36,11 @@ retour au 0,5 seulement une fois le point de la 2e touche validé (2 bougies de 
 « les-deux » ; « non » : règle actuelle. Plusieurs à la fois (21/12/2026) : chaque actif est téléchargé une fois et
 analysé avec chaque règle, un dossier par règle dans --sortie (modeles_range.regle_par_fil).
 
+Plus de 2 ans (27/12/2026, --annees 10) : les ranges sont cherchés depuis 2016 (cryptos : 2017), le 5 min de
+chaque action est téléchargé une fois pour toute la période (au lieu d'une requête par fenêtre) et donne aussi le
+4h ; le stop à plus de 15 % se mesure au 3e point, comme le scanner depuis le 22/12/2026. Les bougies D de
+tous les actifs sont gardées dans jours.csv.gz, pour essayer ensuite d'autres sorties sans rien retélécharger.
+
 Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/comparaison --minutes 130
 """
 
@@ -60,6 +65,9 @@ import scanner_ranges as sr
 import taille_position as tp
 
 ANNEES = 2
+SEANCES_PAR_AN = 252
+DEBUT_5M = "2016-01-01"            # premier jour du 5 min (SIP) chez Alpaca
+DEBUT_CRYPTO_LONG = "2017-08-01"   # premiers cours de Binance
 TRANCHES = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, np.inf)]
 
 
@@ -82,8 +90,46 @@ def _suite(long: bool, k0: int, o: np.ndarray, h: np.ndarray, l: np.ndarray, sto
     return "en cours", None, np.nan
 
 
-def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dict], dict]:
-    """Trades d'une ligne du rapport (un range), et les raisons des rejets."""
+def precharger_5m(actif: sr.Actif, debut: pd.Timestamp) -> None:
+    """Actions, backtest long : tout le 5 min de séance depuis `debut`, année par année, gardé en mémoire ; les
+    fenêtres y sont découpées au lieu d'être téléchargées une par une. Le 4h vient des mêmes bougies."""
+    morceaux, d = [], debut
+    while d < actif.maintenant:
+        f = min(d + pd.Timedelta(days=365), actif.maintenant)
+        rows = sr.ap.alpaca_query(actif.http, "bars", [actif.symbole], {
+            "timeframe": "5Min", "start": sr._iso(d), "end": sr._iso(f - pd.Timedelta(seconds=1)),
+            "adjustment": sr.AJUSTEMENT})
+        morceaux.append(sr.seance_actions(sr._cadre(rows.get(actif.symbole, []))))
+        d = f
+    morceaux = [m for m in morceaux if not m.empty]
+    servir_5m(actif, pd.concat(morceaux, ignore_index=True) if morceaux
+              else pd.DataFrame(columns=["t", "open", "high", "low", "close"]))
+
+
+def servir_5m(actif: sr.Actif, cinq: pd.DataFrame) -> None:
+    """Branche les bougies 5 min `cinq` (triées) sur l'actif, avec la même limite de fenêtre que le scanner."""
+    vide = pd.DataFrame(columns=["t", "open", "high", "low", "close"])
+    if cinq.empty:
+        actif._barres_5m = lambda debut, fin: vide
+        return
+    t = cinq["t"].dt.tz_convert("UTC").dt.tz_localize(None).to_numpy("datetime64[ns]")
+
+    def rang(x) -> int:
+        return int(np.searchsorted(t, np.datetime64(pd.Timestamp(x).tz_convert("UTC").tz_localize(None), "ns")))
+
+    def barres(debut, fin):
+        if (fin - debut).days > sr.MAX_FENETRE_5M:
+            return vide
+        return cinq.iloc[rang(debut):rang(fin)]
+
+    actif._barres_5m = barres
+    actif.h4 = sr.agreger(cinq, 240, actions=True)
+    actif._series.pop("4h", None)
+
+
+def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = False) -> tuple[list[dict], dict]:
+    """Trades d'une ligne du rapport (un range), et les raisons des rejets. `sl_au_3e` : la limite de 15 % se
+    mesure au 3e point (le stop actuel du scanner), pas au plus bas du 2e et du 3e."""
     out, rejets = [], {}
     ut = ln["ut"]
     if ut == sr.VUE_TROP_LONGUE:
@@ -141,7 +187,8 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
         if (long and not stop < bos < cible) or (not long and not cible < bos < stop):
             rejet("niveaux incohérents")
             continue
-        if (bos / stop - 1 if long else stop / bos - 1) > sr.SL_MAX:
+        sl = p3 if sl_au_3e else stop
+        if (bos / sl - 1 if long else sl / bos - 1) > sr.SL_MAX:
             rejet("stop à plus de 15 %")
             continue
         entree = max(bos, o[k0]) if long else min(bos, o[k0])
@@ -186,18 +233,22 @@ TITRES = {"non": "", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 
           "les-deux": " — règle des 2 bougies (retour au 0,5 et 3e touche : modèle tracé par le Zig Zag)"}
 
 
-def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",)
+def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",), annees: float = ANNEES
              ) -> tuple[dict, Optional[str]]:
     """Trades et rejets de l'actif pour chaque règle ({règle: (trades, rejets)}), et l'erreur éventuelle."""
+    long = annees > ANNEES
     actif.http = sr.http_binance() if actif.crypto else sr.http_du_fil()
     res = {g: ([], {}) for g in regles}
     try:
         cache: dict = {}
+        if long and not actif.crypto:
+            precharger_5m(actif, max(limite - pd.Timedelta(days=200), pd.Timestamp(DEBUT_5M, tz="UTC")))
+        recul = round(SEANCES_PAR_AN * annees * (1.45 if actif.crypto else 1)) if long else sr.ms.RECUL
         for g in regles:
             mr.regle_par_fil(**REGLES[g])
             trades, rejets = res[g]
-            for ln in sr.ranges_de_la_methode(actif, limite):
-                t, r = trades_de_la_ligne(actif, ln, cache)
+            for ln in sr.ranges_de_la_methode(actif, limite, recul):
+                t, r = trades_de_la_ligne(actif, ln, cache, sl_au_3e=long)
                 trades += t
                 for k, v in r.items():
                     rejets[k] = rejets.get(k, 0) + v
@@ -207,6 +258,10 @@ def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",)
     finally:
         mr.regle_par_fil()
         actif._cinq.clear()
+        actif.__dict__.pop("_barres_5m", None)     # libère le 5 min préchargé
+        if long:
+            actif.h4 = actif.h4.iloc[:0]
+            actif._series.clear()
 
 
 def _ligne(nom: str, t: pd.DataFrame) -> str:
@@ -306,7 +361,7 @@ def resume(trades: pd.DataFrame, infos: dict) -> str:
               "|---|---|---|---|---|---|---|")
     regle = TITRES.get(_regle(infos), "")
     lignes = [f"# Backtest R:R ({infos['date']}){regle}", "",
-              f"{infos['actifs']} actifs analysés sur {infos['univers']} (au hasard), {ANNEES} ans d'historique, "
+              f"{infos['actifs']} actifs analysés sur {infos['univers']} (au hasard), {infos.get('annees', ANNEES):g} ans d'historique, "
               f"{infos['minutes']:.0f} min. {len(trades)} trades (doublons retirés : même actif, même BOS, même stop, "
               f"même objectif). Échecs : {infos['echecs']}.", "",
               "## Par seuil de R:R (ce que le filtre garderait)", "", entete]
@@ -365,6 +420,18 @@ def _regle(infos: dict) -> str:
     return infos.get("regle") or ("les-deux" if infos.get("deux_bougies") else "non")
 
 
+def ecrire_jours(sortie: str, actifs: list) -> None:
+    """Bougies D de tous les actifs (les mêmes que celles du backtest), pour essayer d'autres sorties ensuite."""
+    morceaux = []
+    for a in actifs:
+        d = a.serie("D")
+        morceaux.append(pd.DataFrame({"actif": a.symbole, "jour": _jours_locaux(d, a.crypto).dt.strftime("%Y-%m-%d"),
+                                      **{k: d[k].to_numpy(float) for k in ("open", "high", "low", "close")}}))
+    if morceaux:
+        os.makedirs(sortie, exist_ok=True)
+        pd.concat(morceaux).to_csv(os.path.join(sortie, "jours.csv.gz"), index=False, float_format="%.8g")
+
+
 def ecrire(sortie: str, trades: list[dict], infos: dict) -> None:
     t = pd.DataFrame(trades)
     if not t.empty:
@@ -392,6 +459,7 @@ def fusionner(dossiers: list[str], sortie: str) -> None:
             infos[k] += i[k]
         infos["minutes"] = max(infos["minutes"], i["minutes"])
         infos["regle"] = _regle(i)
+        infos["annees"] = i.get("annees", ANNEES)
         for k, v in i["rejets"].items():
             infos["rejets"][k] = infos["rejets"].get(k, 0) + v
     ecrire(sortie, trades, infos)
@@ -410,6 +478,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--regles", "--deux-bougies", dest="deux_bougies", nargs="*", choices=list(REGLES), default=None,
                    help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5 ; "
                         "--deux-bougies seul : « les-deux » ; plusieurs : un dossier par règle dans --sortie")
+    p.add_argument("--annees", type=float, default=ANNEES,
+                   help="années d'historique ; plus de 2 : backtest long, depuis 2016 au plus (voir l'en-tête)")
     args = p.parse_args(argv)
     if args.deux_bougies is None:
         regles = ("non",)
@@ -427,7 +497,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     # 20 min de marge : l'offre gratuite d'Alpaca refuse les cours SIP de moins de 15 min (403), ce qui
     # arrive quand le chargement est court (petit passage, une seule tranche).
     maintenant = pd.Timestamp.now(tz="UTC").floor("min") - pd.Timedelta(minutes=20)
-    limite = maintenant - pd.Timedelta(days=365 * ANNEES)
+    limite = maintenant - pd.Timedelta(days=365 * args.annees)
+    if args.annees > ANNEES:
+        sr.DEBUT_JOUR_CRYPTO = DEBUT_CRYPTO_LONG
+        sr.HISTO_4H_CRYPTO = round(365 * args.annees)
     if args.symboles:
         demandes = [s.strip().upper() for s in args.symboles.split(",") if s.strip()]
         actions, cryptos = [s for s in demandes if "/" not in s], [s for s in demandes if "/" in s]
@@ -447,6 +520,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         actifs = sr.charger_actifs(actions, cryptos, maintenant)
         random.Random(args.graine).shuffle(actifs)
     print(f"{len(actifs)} actifs chargés ({time.monotonic() - debut:.0f} s)", flush=True)
+    if args.annees > ANNEES:
+        ecrire_jours(args.sortie, actifs)
     trades: dict = {g: [] for g in regles}
     rejets: dict = {g: {} for g in regles}
     echecs: list[str] = []
@@ -455,7 +530,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     with ThreadPoolExecutor(sr.TRAVAILLEURS) as ex:
         en_cours = {}
         for a in file:
-            en_cours[ex.submit(analyser, a, limite, regles)] = a
+            en_cours[ex.submit(analyser, a, limite, regles, args.annees)] = a
             if len(en_cours) >= sr.TRAVAILLEURS * 2:
                 break
         while en_cours:
@@ -477,14 +552,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                     for g in regles:
                         ecrire(dossier[g], trades[g], {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits,
                                                        "univers": len(actifs), "minutes": (time.monotonic() - debut) / 60,
-                                                       "echecs": len(echecs), "rejets": rejets[g], "regle": g})
+                                                       "echecs": len(echecs), "rejets": rejets[g], "regle": g,
+                                                       "annees": args.annees})
                 if time.monotonic() - debut < args.minutes * 60:
                     nxt = next(file, None)
                     if nxt is not None:
-                        en_cours[ex.submit(analyser, nxt, limite, regles)] = nxt
+                        en_cours[ex.submit(analyser, nxt, limite, regles, args.annees)] = nxt
     for g in regles:
         infos = {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits, "univers": len(actifs),
-                 "minutes": (time.monotonic() - debut) / 60, "echecs": len(echecs), "rejets": rejets[g], "regle": g}
+                 "minutes": (time.monotonic() - debut) / 60, "echecs": len(echecs), "rejets": rejets[g], "regle": g, "annees": args.annees}
         ecrire(dossier[g], trades[g], infos)
         print(open(os.path.join(dossier[g], "resume.md")).read())
     return 0
