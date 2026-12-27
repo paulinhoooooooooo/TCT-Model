@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -1626,10 +1627,59 @@ def _autres_debuts(garde: dict, autres: list[dict]) -> str:
     return f" (autre{'s' if len(textes) > 1 else ''} début{'s' if len(textes) > 1 else ''} de range : {', '.join(textes)})"
 
 
+# VIX (27/12/2026) : clôture de la veille, en haut de la notification. Cboe d'abord (à jour le soir même), FRED en
+# secours (un jour de retard). Pour information : aucun modèle n'est ajouté ni retiré selon le VIX.
+VIX_SOURCES = (("Cboe", "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv", "DATE", "CLOSE"),
+               ("FRED", "https://fred.stlouisfed.org/graph/fredgraph.csv?id=VIXCLS", "observation_date", "VIXCLS"))
+VIX_HAUT = 25.0           # au-dessus : 40 % de réussite contre 29 % en dessous (backtest sur 10 ans du 27/12/2026)
+VIX_AGE_MAX = 7           # jours : une clôture plus ancienne n'est pas affichée
+
+
+def lire_vix(contenu: bytes, col_jour: str, col_vix: str, maintenant: pd.Timestamp) -> tuple[pd.Timestamp, float]:
+    """Dernière clôture d'un fichier CSV du VIX, d'un jour déjà fini ; ValueError si elle manque ou est trop ancienne."""
+    df = pd.read_csv(io.BytesIO(contenu), usecols=[col_jour, col_vix])
+    df = pd.DataFrame({"jour": pd.to_datetime(df[col_jour]), "vix": pd.to_numeric(df[col_vix], errors="coerce")})
+    aujourdhui = maintenant.tz_convert(NY).tz_localize(None).normalize()
+    df = df[(df["jour"] < aujourdhui) & (df["vix"] > 0)].sort_values("jour")
+    if df.empty or (aujourdhui - df["jour"].iloc[-1]).days > VIX_AGE_MAX:
+        raise ValueError("pas de clôture récente du VIX")
+    return df["jour"].iloc[-1], float(df["vix"].iloc[-1])
+
+
+def _telecharger_vix(url: str) -> bytes:
+    """Fichier public, sans clé ; 20 s au plus pour ne pas retarder la notification."""
+    req = urllib.request.Request(url, headers={"Accept": "text/csv", "User-Agent": "csv-client/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as rep:
+        return rep.read()
+
+
+def vix_de_la_veille(maintenant: pd.Timestamp) -> Optional[tuple[pd.Timestamp, float]]:
+    """(jour, clôture) du VIX ; None si aucune source ne répond (la notification part quand même, sans le VIX)."""
+    for source, url, col_jour, col_vix in VIX_SOURCES:
+        try:
+            jour, vix = lire_vix(_telecharger_vix(url), col_jour, col_vix, maintenant)
+        except Exception as err:  # noqa: BLE001 — le VIX est un plus : il ne doit jamais bloquer la notification
+            print(f"VIX : échec avec {source} ({type(err).__name__})", file=sys.stderr, flush=True)
+            continue
+        print(f"VIX : {vix:.2f} le {jour:%d/%m/%Y} ({source})", flush=True)
+        return jour, vix
+    return None
+
+
+def ligne_vix(vix: Optional[tuple[pd.Timestamp, float]]) -> str:
+    """« 📊 VIX : 𝟭𝟰,𝟴 (clôture du 24/12) », et un rappel quand il est à 25 ou plus ; « » sans VIX."""
+    if vix is None:
+        return ""
+    jour, x = vix
+    haut = f"\nÀ {VIX_HAUT:.0f} ou plus, les schémas ont mieux réussi sur 10 ans." if x >= VIX_HAUT else ""
+    return f"📊 VIX : {gras(f'{x:.1f}'.replace('.', ','))} (clôture du {jour:%d/%m}){haut}"
+
+
 def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optional[str] = None,
-                       max_octets: int = 3700, notes_hier: Optional[dict] = None) -> list[tuple[str, str]]:
-    """Notification de la nuit : 🎯 zone touchée à R:R 3 ou plus (avec son R:R), puis 👀 en approche ; une fiche
-    par trade."""
+                       max_octets: int = 3700, notes_hier: Optional[dict] = None,
+                       entete_vix: str = "") -> list[tuple[str, str]]:
+    """Notification de la nuit : le VIX (`entete_vix`), 🎯 zone touchée à R:R 3 ou plus (avec son R:R), puis 👀 en
+    approche ; une fiche par trade."""
     veille, notes_hier = veille or set(), notes_hier or {}
     blocs, modeles = [], []
     for cle, entete in (("zone", f"🎯 Zone touchée, BOS pas encore cassé, R:R ≥ {_rr_txt(RR_MIN)}"),
@@ -1655,8 +1705,11 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite. Une fois "
             "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche (🎯) ou la même 2e "
             "touche (👀) : une seule fiche, celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
+    if entete_vix and blocs:
+        blocs[0] = f"{entete_vix}\n\n{blocs[0]}"
     if not modeles:
-        return _decouper("Modèles TCT : aucun à 4/5 ou plus", [], pied, lien, max_octets)
+        return _decouper("Modèles TCT : aucun à 4/5 ou plus", [], f"{entete_vix}\n\n{pied}" if entete_vix else pied,
+                         lien, max_octets)
     k = sum(cle_range(ln) not in veille for ln in modeles)
     return _decouper(f"Modèles TCT : {len(modeles)} (dont {k} 🆕)", blocs, pied, lien, max_octets)
 
@@ -1777,7 +1830,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     veille = set(etat.get("liste_methode") or [])
     notes_hier = etat.get("notes_methode") or {}
     etapes = version_a(methode)
-    a_lire = messages_version_a(etapes, veille, args.lien, notes_hier=notes_hier)
+    a_lire = messages_version_a(etapes, veille, args.lien, notes_hier=notes_hier,
+                                entete_vix=ligne_vix(vix_de_la_veille(maintenant)))
     with open(args.sortie / "rapport_ranges.md", "a", encoding="utf-8") as f:
         f.write("\n\n## Notification de la nuit (🎯 R:R 3 ou plus, 👀 en approche)\n\n"
                 + "\n\n".join(f"### {t}\n\n" + m.replace("\n", "  \n") for t, m in a_lire) + "\n")
