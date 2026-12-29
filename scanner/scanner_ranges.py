@@ -1332,16 +1332,34 @@ def gras(texte: str) -> str:
     return "".join(map(lettre, texte))
 
 
+def lignes_zone_liquidite(ln: dict, cote: Optional[str]) -> str:
+    """Les niveaux où la 3e touche est attendue, avec la vue où ils ont été trouvés (29/12/2026) :
+    « Zone de demande : 109,73 – 123,20 (vue W)
+      Liquidité : 128,06 (vue D) » ; « zone d'offre » pour une distribution, « aucune » s'il n'y en a pas."""
+    def niveau(cle: str, *prix: str) -> str:
+        ut = ln.get(f"{cote}_{cle}_ut")
+        if not (isinstance(ut, str) and ut):
+            return "aucune"
+        return f"{' – '.join(_p(ln[f'{cote}_{x}']) for x in prix)} (vue {ut})"
+    zone = "Zone d'offre" if cote == "haut" else "Zone de demande"
+    return (f"{zone} : {niveau('zone', 'zone_bas', 'zone_haut')}\n"
+            f"Liquidité : {niveau('liquidite', 'liquidite')}")
+
+
 def fiche(ln: dict, cote: Optional[str], nouveau: str = "", hier: float = np.nan, autres: str = "",
-          rr: str = "") -> str:
+          rr: str = "", approche: bool = False) -> str:
     """Fiche de notification (22/12/2026) : le nom en gras et la note seuls sur la 1re ligne, le détail dessous.
     « 🆕 𝗗𝗛𝗜 · D. R. Horton · 5,5/5
-      vue W · bas sem. 18/05/26 → haut sem. 22/06/26 · 3e touche faite le 21/12/26 · BOS 133,35 · R:R 6,5 »."""
+      vue W · bas sem. 18/05/26 → haut sem. 22/06/26 · 3e touche faite le 21/12/26 · BOS 133,35 · R:R 6,5 ».
+    👀 (`approche`) : la vue toujours écrite (D compris), puis la zone et la liquidité visées (29/12/2026)."""
     sens, faite = _sens_et_touche(ln, cote)
+    if approche and ln.get("ut") == "D":
+        sens += " · vue D"
     tete = (f"{nouveau}{gras(ln['actif'].split('/')[0])} · {ln.get('nom') or nom(ln['actif'])}"
             f"{_note_txt(ln, cote).replace('note ', '')}{_note_d_hier(ln, cote, hier)}")
     detail = f"{sens} · {_range_txt(ln).replace('range : ', '')}{autres}{faite}{rr}"
-    return f"{tete}\n{detail.removeprefix(' · ')}"
+    niveaux = f"\n{lignes_zone_liquidite(ln, cote)}" if approche else ""
+    return f"{tete}\n{detail.removeprefix(' · ')}{niveaux}"
 
 
 def _message_liste(modeles: list[dict], veille: Optional[set], lien: Optional[str], titre: str, pied: str,
@@ -1678,7 +1696,7 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
                        max_octets: int = 3700, notes_hier: Optional[dict] = None,
                        entete_vix: str = "") -> list[tuple[str, str]]:
     """Notification de la nuit : le VIX (`entete_vix`), 🎯 zone touchée à R:R 3 ou plus (avec son R:R), puis 👀 en
-    approche ; une fiche par trade."""
+    approche (avec sa zone et sa liquidité) ; une fiche par trade."""
     veille, notes_hier = veille or set(), notes_hier or {}
     blocs, modeles = [], []
     for cle, entete in (("zone", f"🎯 Zone touchée, BOS pas encore cassé, R:R ≥ {_rr_txt(RR_MIN)}"),
@@ -1693,7 +1711,7 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             nouveau = "🆕 " if all(cle_range(x) not in veille for x in [ln] + autres) else ""
             rr = f" · R:R {_rr_txt(rr_du_modele(ln, cote))}" if cle == "zone" else ""
             blocs.append(tete + fiche(ln, cote, nouveau, notes_hier.get(cle_range(ln), np.nan),
-                                      _autres_debuts(ln, autres), rr))
+                                      _autres_debuts(ln, autres), rr, approche=cle == "approche"))
             tete = ""
             modeles.append(ln)
     pied = (f"Modèles à 4/5 ou plus. 🎯 la zone (liquidité, zone de demande ou bas du range) est touchée et le BOS "
@@ -1701,7 +1719,8 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             f"plus {GAIN_MAX * 100:.0f} % : entrée au BOS, "
             "stop sous le 3e point, objectif l'autre côté du range. Liquidité visée jusqu'au 0,5 (note - 1 au-delà "
             "du 0,25). Le BOS doit casser "
-            "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite. Une fois "
+            "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite : zone et "
+            "liquidité où elle est attendue, avec la vue où elles ont été trouvées. Une fois "
             "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche (🎯) ou la même 2e "
             "touche (👀) : une seule fiche, celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
     if entete_vix and blocs:

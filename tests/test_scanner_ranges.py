@@ -437,16 +437,45 @@ def test_notification_zone_touchee_a_r_r_3_et_approche():
                                      "🆕 𝗭𝗢𝗡𝗘 · A. O. Smith · 5/5",
                                      "bas 07/04/26 → haut 12/05/26 · 3e touche faite le 14/12/26 · BOS 105,00 · R:R 5",
                                      "", "👀 Zone bientôt touchée (2)", "", "🆕 𝗔𝗢𝗦 · A. O. Smith · 4,5/5"]
+    assert corps.count("Zone de demande : ") == 2 and "BOS 105,00 · R:R 5\nZone" not in corps    # 👀 seulement
     assert "Rapport complet : https://exemple" in corps
     assert sr.messages_version_a({"zone": [], "approche": []})[0][0] == "Modèles TCT : aucun à 4/5 ou plus"
     beaucoup = [dict(base, actif=f"A{k:02d}") for k in range(40)]
     msgs = sr.messages_version_a(sr.version_a(beaucoup), max_octets=1000)
     assert len(msgs) > 1 and all(len(c.encode()) <= 1000 for _, c in msgs)
     assert sum(c.count("🆕 ") for _, c in msgs) == 40
-    assert all(c.count(" · 4,5/5\nbas 07/04/26 → haut 12/05/26") == c.count("🆕 ") for _, c in msgs)   # fiches entières
+    assert all(c.count(" · 4,5/5\nvue D · bas 07/04/26 → haut 12/05/26\nZone de demande : aucune\nLiquidité : aucune")
+               == c.count("🆕 ") for _, c in msgs)   # fiches entières
     # note changée depuis hier
     (_, corps), = sr.messages_version_a(sr.version_a([base]), notes_hier={sr.cle_range(base): 4.0})
     assert "𝗔𝗢𝗦 · A. O. Smith · 4,5/5 (hier 4/5)\n" in corps
+
+
+def test_notification_approche_zone_et_liquidite():
+    # 29/12/2026 : sous chaque 👀, la zone et la liquidité visées par la 3e touche, avec la vue de chacune
+    maintenant = pd.Timestamp("2026-12-29 05:42", tz="UTC")
+    stz = {"actif": "STZ", "nom": "Constellation Brands", "classe": "action", "ut": "W", "type_range": "hausse",
+           "vivant": True, "taille": 0.4, "range_premier": "haut", "range_haut_date": "sem. 12/05/25",
+           "range_bas_date": "sem. 10/11/25", "haut_touches": 1, "bas_touches": 2, "bas_retour_milieu": True,
+           "haut_retour_milieu": False, "bas_alerte_ts": maintenant, "haut_alerte_ts": None, "bas_note": 5.5,
+           "debut_impulsion": "2025-05-12", "fin_impulsion": "2025-11-10", "cours": 130.92, "haut": 188.71,
+           "bas": 109.73, "bas_zone_bas": 109.73, "bas_zone_haut": 123.2, "bas_zone_ut": "W",
+           "bas_liquidite": 128.06, "bas_liquidite_ut": "D"}
+    (_, corps), = sr.messages_version_a(sr.version_a([stz]))
+    assert corps.split("\n\n")[1] == ("🆕 𝗦𝗧𝗭 · Constellation Brands · 5,5/5\n"
+                                      "vue W · haut sem. 12/05/25 → bas sem. 10/11/25\n"
+                                      "Zone de demande : 109,73 – 123,20 (vue W)\nLiquidité : 128,06 (vue D)")
+    # distribution (cryptos) : zone d'offre ; la vue D est écrite aussi
+    uni = dict(stz, actif="UNI/USDT", nom="Uniswap", classe="crypto", ut="D", haut_touches=2, bas_touches=1,
+               haut_retour_milieu=True, bas_retour_milieu=False, haut_alerte_ts=maintenant, bas_alerte_ts=None,
+               haut_note=5.0, haut=4.62, bas=4.16, haut_zone_bas=4.685, haut_zone_haut=4.739, haut_zone_ut="1h",
+               haut_liquidite=4.705, haut_liquidite_ut="1h", range_haut_date="20/12/26", range_bas_date="22/12/26")
+    fiche = sr.fiche(uni, "haut", approche=True)
+    assert fiche.split("\n")[1:] == ["distribution · vue D · haut 20/12/26 → bas 22/12/26",
+                                     "Zone d'offre : 4,68 – 4,74 (vue 1h)", "Liquidité : 4,71 (vue 1h)"]
+    # pas de zone (pas de FVG) : « aucune »
+    sans = sr.lignes_zone_liquidite(dict(stz, bas_zone_ut="", bas_zone_bas=np.nan, bas_zone_haut=np.nan), "bas")
+    assert sans == "Zone de demande : aucune\nLiquidité : 128,06 (vue D)"
 
 
 def test_vix_en_haut_de_la_notification(monkeypatch):
@@ -607,7 +636,7 @@ def test_notification_approche_meme_2e_touche_une_seule_ligne():
     blocs = corps.split("\n\n")
     assert blocs[0] == "👀 Zone bientôt touchée (2)"
     assert blocs[1] == ("🆕 𝗣𝗛𝗠 · PulteGroup · 4,5/5\nvue W · bas sem. 18/05/26 → haut sem. 22/06/26 (autre début de "
-                        "range : sem. 20/04/26)")
+                        "range : sem. 20/04/26)\nZone de demande : aucune\nLiquidité : aucune")
     assert blocs[2].startswith("🆕 𝗧𝗫𝗧 · Textron · ") and "(autre" not in blocs[2]
 
 
