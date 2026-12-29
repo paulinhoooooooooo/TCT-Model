@@ -1,7 +1,7 @@
 # Règles du scanner : modèles d'accumulation et de distribution
 
 Chaque nuit, le scanner passe en revue le **S&P 500 et les 20 premières cryptos** (hors monnaies
-stables). Il cherche les ranges en **D** seulement (W retiré le 11/11/2026, 4h retiré le 02/12/2026 : vue D minimum). Depuis le 18/11/2026, il ne t'envoie sur le téléphone (ntfy)
+stables). Il cherche les ranges de **4h à W** (voir la règle 38 ; avant le 29/12/2026 : D minimum). Depuis le 18/11/2026, il ne t'envoie sur le téléphone (ntfy)
 que les modèles **après une forte baisse** (voir « Ajouts du 16/11/2026 »). Les autres modèles restent
 dans le rapport, sans notification.
 
@@ -491,3 +491,12 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     sur une ligne ; la vue, le range, la 3e touche, le BOS et le R:R sur la suivante ; une ligne vide entre les
     fiches. Une fiche n'est jamais coupée entre deux messages. Le gras est fait de lettres Unicode, lisibles sur
     tous les téléphones (un nom copié-collé depuis la notification peut donc ne pas être trouvé ailleurs).
+38. **Vues 4h et 8h ajoutées (29/12/2026)** (`methode_simple.VUES_FINES`, `scanner_ranges.caler_sur_le_jour`). Les
+    ranges se cherchent toujours en D, 2D, 3D, 5D et W ; ensuite aussi en 4h, et en 8h pour les cryptos. Un range
+    trouvé en 4h monte de vue comme les autres (4h → 8h → D → 2D…) tant qu'il reste visible. Les ranges trouvés à
+    partir du D ne changent pas.
+    - 8h : cryptos seulement. Une séance de bourse dure 6 h 30 : en 8h, une action a une bougie par jour, comme en D.
+    - Historique : 200 jours pour les actions, 1 an pour les cryptos.
+    - Actions : le plus haut et le plus bas des bougies 4h d'une séance sont ceux de la bougie D (sinon un écart d'un
+      centime compterait deux fois le même range).
+    - Pas encore testé sur l'historique (le 4h avait été retiré le 02/12/2026).

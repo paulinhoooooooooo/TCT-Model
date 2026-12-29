@@ -42,6 +42,11 @@ from zigzag import Pivot, zigzag
 MOUVEMENT_MIN_PCT = 0.10     # baisse (ou hausse) de plus de 10 % avant le range
 VUES = ("D", "2D", "3D", "5D", "W", "M")
 VUES_RECHERCHE = ("D", "2D", "3D", "5D", "W")   # vues où l'on cherche les ranges (17/12/2026)
+# Vues plus petites que le D (29/12/2026) : cherchées après les autres, pour ne rien changer aux ranges déjà trouvés
+# à partir du D ; un range du 4h monte ensuite de vue comme les autres (4h, 8h, D, 2D…). 8h : cryptos seulement (une
+# séance de bourse dure 6 h 30 : en 8h, une action a une bougie par jour, la même qu'en D).
+VUES_FINES = ("4h", "8h")
+ORDRE_VUES = VUES_FINES + VUES
 JOURS_VUE = {"2D": 2, "3D": 3, "5D": 5}
 RECUL = 500                  # bougies D : ranges dont le bas (ou le haut) est dans les ~2 dernières années
 TYPES = {"bas": "baisse", "haut": "hausse"}
@@ -178,10 +183,10 @@ def nouveau_range(vus: dict, a: Pivot, b: Pivot) -> bool:
 
 
 def vues_du_trait(pivots: dict, a: Pivot, b: Pivot) -> tuple:
-    """Vues (D → M) où le Zig Zag a le même trait que le range : le premier point puis le rebond, au même
+    """Vues (4h → M) où le Zig Zag a le même trait que le range : le premier point puis le rebond, au même
     prix (18/12/2026, pour mesurer si un trait vu sur plusieurs vues est plus fiable)."""
     out = []
-    for ut in VUES:
+    for ut in ORDRE_VUES:
         pv = pivots.get(ut) or []
         if any(pv[i].type == a.type and _meme_prix(pv[i].prix, a.prix) and pv[i + 1].type == b.type
                and _meme_prix(pv[i + 1].prix, b.prix) for i in range(len(pv) - 1)):
@@ -202,12 +207,14 @@ def debute_par_un_bos(pivots: list[Pivot], a: Pivot, b: Pivot) -> Optional[bool]
 
 
 def choisir_vue(series: dict, pivots: dict, a: Pivot, b: Pivot, depart: str = "D") -> tuple[str, Pivot, Pivot]:
-    """Vue la plus haute (D → 2D → 3D → 5D → W → M), à partir de la vue `depart` où le range a été
+    """Vue la plus haute (4h → 8h → D → 2D → 3D → 5D → W → M), à partir de la vue `depart` où le range a été
     trouvé, où le premier range reste visible sur le Zig Zag : le premier point, le sommet (ou creux) du
     rebond juste après, puis un nouveau point. On s'arrête à la première vue où il disparaît. Renvoie
     (vue, premier point, rebond) sur cette vue."""
     choix = (depart, a, b)
-    for ut in VUES[VUES.index(depart) + 1:]:
+    for ut in ORDRE_VUES[ORDRE_VUES.index(depart) + 1:]:
+        if ut in VUES_FINES and ut not in pivots:
+            continue                               # pas de 8h pour une action : du 4h on passe au D
         pv = pivots.get(ut)
         if not pv or series.get(ut) is None or len(series[ut]) < 10:
             break
@@ -296,12 +303,16 @@ def range_sur_vue(df: pd.DataFrame, pivots: list[Pivot], a: Pivot, b: Pivot, typ
 
 
 def petites_unites(series: dict, ut: str) -> tuple:
-    """Unités plus petites qu'une vue, pour l'ordre dans une bougie : D puis 4h (4h seulement pour le D)."""
-    return (series.get("4h"),) if ut == "D" else (series.get("D"), series.get("4h"))
+    """Unités plus petites qu'une vue, pour l'ordre dans une bougie : D puis 4h (4h seulement pour le D et le 8h,
+    rien pour le 4h)."""
+    if ut == "4h":
+        return ()
+    return (series.get("4h"),) if ut in ("8h", "D") else (series.get("D"), series.get("4h"))
 
 
 def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
-                   recalcul_vue: Optional[Callable] = None, recul: int = RECUL) -> list[tuple[str, mr.RangeTCT, float]]:
+                   recalcul_vue: Optional[Callable] = None, recul: int = RECUL,
+                   fines: tuple = ()) -> list[tuple[str, mr.RangeTCT, float]]:
     """Tous les ranges de la méthode pour un actif : [(vue, range, baisse ou hausse avant le range)].
     `series` : {vue: bougies terminées}. `seuils_vue(vue, df)` et `recalcul_vue(vue, df)` renvoient les
     fonctions de zone et de liquidité de chaque vue (None : sans zone ni liquidité).
@@ -311,22 +322,25 @@ def ranges_methode(series: dict, seuils_vue: Optional[Callable] = None,
     trouvé sur plusieurs vues n'est gardé qu'une fois, sur la vue choisie à partir de la plus petite où il
     a été trouvé : s'il disparaît en 3D puis réapparaît en W, il reste en 2D (règle de l'UI). Même range :
     même premier point et même rebond (nouveau_range). Une vue plus haute qui relie le même bas à un
-    autre rebond donne un 2e range, affiché lui aussi (ANET, 17/12/2026)."""
+    autre rebond donne un 2e range, affiché lui aussi (ANET, 17/12/2026).
+
+    `fines` (VUES_FINES pour le scanner depuis le 29/12/2026) : vues plus petites que le D, cherchées à la fin."""
     d = series["D"]
     if len(d) < 30:
         return []
     pivots = {}
     for ut, x in series.items():
-        if ut in VUES and x is not None and len(x) >= 10:
+        if (ut in VUES or ut in fines) and x is not None and len(x) >= 10:
             pivots[ut] = zigzag(x["high"].to_numpy(float), x["low"].to_numpy(float), x["close"].to_numpy(float),
                                 x["open"].to_numpy(float))
     out = []
     vus: dict = {}
-    for ut0 in VUES_RECHERCHE:
+    for ut0 in VUES_RECHERCHE + tuple(fines):
         x = series.get(ut0)
         if x is None or ut0 not in pivots:
             continue
-        f = len(x) / len(d)                        # bougies de la vue par bougie D
+        # bougies de la vue par bougie D (4h et 8h : historique plus court, on compte sur la même période)
+        f = len(x) / (max(1, int((d["start"] >= x["start"].iloc[0]).sum())) if ut0 in fines else len(d))
         for a, b, _mv, ampleur in candidats(x, pivots[ut0], max(10, round(recul * f)),
                                             recul_mouvement=max(10, round(mr.RECUL_MAX * f))):
             if not nouveau_range(vus, a, b):

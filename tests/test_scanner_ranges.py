@@ -716,3 +716,33 @@ def test_notification_pas_plus_de_50_pour_cent_de_gain_vise():
     # 👀 : pas encore de BOS, donc pas de limite
     approche = dict(trop, bas_touches=2, bas_touche3_en_cours=False, bas_retour_milieu=True, bas_bos=np.nan)
     assert len(sr.version_a([approche])["approche"]) == 1
+
+
+def test_vue_4h_calee_sur_le_jour_et_vue_8h_des_cryptos():
+    # 29/12/2026 : ranges cherchés aussi en 4h (et en 8h pour les cryptos)
+    jours = [pd.Timestamp(f"2026-12-{j} 09:30", tz=sr.NY) for j in (21, 22)]
+    jour = pd.DataFrame({"start": [j.tz_convert("UTC") for j in jours],
+                         "end": [(j + pd.Timedelta(hours=6.5)).tz_convert("UTC") for j in jours],
+                         "open": [100.0, 104.0], "high": [105.02, 110.0], "low": [98.97, 103.0], "close": [104.0, 109.0]})
+    h4 = pd.DataFrame([(j + pd.Timedelta(hours=x), j + pd.Timedelta(hours=y), *p) for j, x, y, p in (
+        (jours[0], 0, 4, (100.0, 102.0, 99.0, 101.0)), (jours[0], 4, 6.5, (101.0, 105.0, 100.5, 104.0)),
+        (jours[1], 0, 4, (104.0, 110.0, 103.0, 108.0)), (jours[1], 4, 6.5, (108.0, 109.5, 107.0, 109.0)))],
+        columns=["start", "end", "open", "high", "low", "close"])
+    for c in ("start", "end"):
+        h4[c] = h4[c].dt.tz_convert("UTC")
+    x = sr.caler_sur_le_jour(h4, jour)
+    assert list(x["high"]) == [102.0, 105.02, 110.0, 109.5] and list(x["low"]) == [98.97, 100.5, 103.0, 107.0]
+    assert list(h4["high"]) == [102.0, 105.0, 110.0, 109.5]                 # l'original ne bouge pas
+
+    debut = pd.Timestamp("2026-12-01", tz="UTC")
+    q = pd.DataFrame({"start": [debut + pd.Timedelta(hours=4 * k) for k in range(7)]})
+    q["end"] = q["start"] + pd.Timedelta(hours=4)
+    q["open"] = q["close"] = [float(k) for k in range(1, 8)]
+    q["high"], q["low"] = q["close"] + 0.5, q["close"] - 0.5
+    a = sr.Actif("BTC/USDT", True, jour, q, q["end"].iloc[-1])
+    huit = a.serie("8h")
+    assert len(huit) == 3                                                    # la 4e n'est pas terminée
+    assert list(huit["high"]) == [2.5, 4.5, 6.5] and list(huit["low"]) == [0.5, 2.5, 4.5]
+    assert len(a.barres("8h", debut, debut + pd.Timedelta(hours=16))) == 2
+    assert sr.Actif("X", False, jour, h4, debut).serie("8h").empty           # action : pas de 8h
+    assert sr.mr.CASCADES["8h"][:2] == ["8h", "4h"] and sr.mr.CASCADES_BOS["8h"][:3] == ["8h", "4h", "3h"]

@@ -196,7 +196,7 @@ def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",)
         for g in regles:
             mr.regle_par_fil(**REGLES[g])
             trades, rejets = res[g]
-            for ln in sr.ranges_de_la_methode(actif, limite):
+            for ln in sr.ranges_de_la_methode(actif, limite, fines=()):       # vues D à W seulement
                 t, r = trades_de_la_ligne(actif, ln, cache)
                 trades += t
                 for k, v in r.items():

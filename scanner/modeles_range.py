@@ -141,6 +141,7 @@ CASCADES = {
 # vues de la méthode du 17/12/2026 : zones et liquidité cherchées à partir du D
 CASCADES.update({ut: ["D", "4h", "1h", "30m", "15m", "5m"] for ut in ("2D", "3D", "5D")})
 CASCADES["M"] = ["W", "D", "4h", "1h", "30m", "15m", "5m"]
+CASCADES["8h"] = ["8h", "4h", "1h", "30m", "15m", "5m"]          # vue 8h, cryptos (29/12/2026)
 # BOS de la 3e touche (19/12/2026) : on passe aussi par le 3h et le 2h (après le 4h, avant le 1h), et par le
 # 45 min (après le 1h, avant le 30 min)
 _EN_PLUS_BOS = {"4h": ("3h", "2h"), "1h": ("45m",)}
