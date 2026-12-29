@@ -217,7 +217,8 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = 
         # Variantes du stop (essai du 19/12/2026) : "" = règle actuelle (le plus bas des deux points),
         # "_2e" = sous le 2e point, "_3e" = sous le 3e point. Mêmes trades, même entrée, même objectif.
         for suffixe, sl in (("", stop), ("_2e", p2), ("_3e", p3)):
-            if (long and not sl < entree) or (not long and not sl > entree):
+            # stop au niveau du BOS (ou au-delà) : aucun risque au BOS, donc pas de R:R (VTR, SCHW, KDP, 29/12/2026)
+            if (long and not sl < min(bos, entree)) or (not long and not sl > max(bos, entree)):
                 t.update({f"stop{suffixe}": sl, f"rr{suffixe}": np.nan, f"issue{suffixe}": "stop au-delà de l'entrée",
                           f"r{suffixe}": np.nan, f"risque{suffixe}": np.nan, f"jours{suffixe}": np.nan,
                           f"sortie{suffixe}": np.nan})
