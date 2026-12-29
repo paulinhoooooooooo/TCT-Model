@@ -40,6 +40,11 @@ Plus de 2 ans (27/12/2026, --annees 10) : les ranges sont cherchés depuis 2016 
 chaque action est téléchargé une fois pour toute la période (au lieu d'une requête par fenêtre) et donne aussi le
 4h ; le stop à plus de 15 % se mesure au 3e point, comme le scanner depuis le 22/12/2026. Les bougies D de
 tous les actifs sont gardées dans jours.csv.gz, pour essayer ensuite d'autres sorties sans rien retélécharger.
+Calcul dans plusieurs processus (29/12/2026) : les fils téléchargent, un processus par cœur analyse.
+
+Zone et liquidité de la 3e touche (29/12/2026, cas KEYS) : « plus-bas » (point le plus bas de la 2e touche, même sans
+Zig Zag), « zone-vue » (zone cherchée à partir de la vue du range, puis vue par vue), « plus-bas-zone-vue » (les deux),
+« tout-vue » (les deux, et la liquidité cherchée elle aussi à partir de la vue du range).
 
 Usage (GitHub, secrets Alpaca) : python scanner/backtest_rr.py --sortie outputs/comparaison --minutes 130
 """
@@ -49,12 +54,13 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import multiprocessing
 import os
 import random
 import sys
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait, FIRST_COMPLETED
 from typing import Optional
 
 import numpy as np
@@ -90,9 +96,9 @@ def _suite(long: bool, k0: int, o: np.ndarray, h: np.ndarray, l: np.ndarray, sto
     return "en cours", None, np.nan
 
 
-def precharger_5m(actif: sr.Actif, debut: pd.Timestamp) -> None:
+def telecharger_5m(actif: sr.Actif, debut: pd.Timestamp) -> pd.DataFrame:
     """Actions, backtest long : tout le 5 min de séance depuis `debut`, année par année, gardé en mémoire ; les
-    fenêtres y sont découpées au lieu d'être téléchargées une par une. Le 4h vient des mêmes bougies."""
+    fenêtres y sont découpées au lieu d'être téléchargées une par une. Le 4h vient des mêmes bougies (servir_5m)."""
     morceaux, d = [], debut
     while d < actif.maintenant:
         f = min(d + pd.Timedelta(days=365), actif.maintenant)
@@ -102,8 +108,8 @@ def precharger_5m(actif: sr.Actif, debut: pd.Timestamp) -> None:
         morceaux.append(sr.seance_actions(sr._cadre(rows.get(actif.symbole, []))))
         d = f
     morceaux = [m for m in morceaux if not m.empty]
-    servir_5m(actif, pd.concat(morceaux, ignore_index=True) if morceaux
-              else pd.DataFrame(columns=["t", "open", "high", "low", "close"]))
+    return (pd.concat(morceaux, ignore_index=True) if morceaux
+            else pd.DataFrame(columns=["t", "open", "high", "low", "close"]))
 
 
 def servir_5m(actif: sr.Actif, cinq: pd.DataFrame) -> None:
@@ -125,6 +131,10 @@ def servir_5m(actif: sr.Actif, cinq: pd.DataFrame) -> None:
     actif._barres_5m = barres
     actif.h4 = sr.agreger(cinq, 240, actions=True)
     actif._series.pop("4h", None)
+
+
+def _iso_ou_vide(ts) -> str:
+    return pd.Timestamp(ts).isoformat() if ts is not None and not pd.isna(ts) else ""
 
 
 def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = False) -> tuple[list[dict], dict]:
@@ -198,7 +208,12 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = 
              "cible": cible, "entree": entree, "note": note,
              # prix visé par la 3e touche et sa place dans le range depuis l'extrême (0,25 = le quart côté touche)
              "cible3": c3, "cible3_pos": ((c3 - bas_r) if long else (haut_r - c3)) / (haut_r - bas_r)
-             if haut_r > bas_r else np.nan}
+             if haut_r > bas_r else np.nan,
+             # niveaux visés (29/12/2026) et bougie (de la vue) où la cible de la 3e touche est atteinte
+             "zone_ut": ln.get(f"{cote}_zone_ut", ""), "zone_bas": ln.get(f"{cote}_zone_bas", np.nan),
+             "zone_haut": ln.get(f"{cote}_zone_haut", np.nan), "zone_le": _iso_ou_vide(ln.get(f"{cote}_zone_ts")),
+             "liquidite": ln.get(f"{cote}_liquidite", np.nan), "liquidite_ut": ln.get(f"{cote}_liquidite_ut", ""),
+             "prise_le": _iso_ou_vide(ln.get(f"{cote}_touche3_ts")), "touche2": str(ln.get(f"{cote}_touche2_date", ""))}
         # Variantes du stop (essai du 19/12/2026) : "" = règle actuelle (le plus bas des deux points),
         # "_2e" = sous le 2e point, "_3e" = sous le 3e point. Mêmes trades, même entrée, même objectif.
         for suffixe, sl in (("", stop), ("_2e", p2), ("_3e", p3)):
@@ -226,23 +241,54 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = 
 # Règles essayées (modeles_range.regle_par_fil) : 2 bougies pour le retour au 0,5 et / ou la 3e touche (20/12/2026),
 # liquidité de la 3e touche jusqu'au 0,5 au lieu du 0,25 (21/12/2026)
 REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
-          "les-deux": {"retour": True, "touche3": True}, "liquidite-0.5": {"liquidite": 0.5}}
+          "les-deux": {"retour": True, "touche3": True}, "liquidite-0.5": {"liquidite": 0.5},
+          "plus-bas": {"plus_bas": True}, "zone-vue": {"zone_vue": True},
+          "plus-bas-zone-vue": {"plus_bas": True, "zone_vue": True},
+          "tout-vue": {"plus_bas": True, "zone_vue": True, "liquidite_vue": True}}
 TITRES = {"non": "", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 0,5",
           "retour": " — règle des 2 bougies pour le retour au 0,5",
+          "plus-bas": " — zone et liquidité au point le plus bas de la 2e touche",
+          "zone-vue": " — zone cherchée depuis la vue du range",
+          "plus-bas-zone-vue": " — point le plus bas, et zone depuis la vue du range",
+          "tout-vue": " — point le plus bas, zone et liquidité depuis la vue du range",
           "touche3": " — règle des 2 bougies pour la 3e touche",
           "les-deux": " — règle des 2 bougies (retour au 0,5 et 3e touche : modèle tracé par le Zig Zag)"}
 
 
-def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",), annees: float = ANNEES
-             ) -> tuple[dict, Optional[str]]:
-    """Trades et rejets de l'actif pour chaque règle ({règle: (trades, rejets)}), et l'erreur éventuelle."""
+def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",), annees: float = ANNEES,
+             processus: Optional[ProcessPoolExecutor] = None) -> tuple[dict, Optional[str]]:
+    """Trades et rejets de l'actif pour chaque règle ({règle: (trades, rejets)}), et l'erreur éventuelle. Backtest
+    long : le téléchargement se fait ici (fil), le calcul dans `processus`."""
     long = annees > ANNEES
     actif.http = sr.http_binance() if actif.crypto else sr.http_du_fil()
+    if not long:
+        return calculer(actif, limite, regles, annees)
+    cinq = None
+    try:
+        if not actif.crypto:
+            cinq = telecharger_5m(actif, max(limite - pd.Timedelta(days=200), pd.Timestamp(DEBUT_5M, tz="UTC")))
+        donnees = (actif.symbole, actif.crypto, actif.jour, actif.h4, actif.maintenant, cinq)
+        return (processus.submit(calculer_long, donnees, limite, regles, annees).result() if processus is not None
+                else calculer_long(donnees, limite, regles, annees))
+    except Exception:  # noqa: BLE001 — un actif en échec ne doit pas arrêter l'essai
+        return {g: ([], {}) for g in regles}, traceback.format_exc()
+
+
+def calculer_long(donnees: tuple, limite: pd.Timestamp, regles: tuple, annees: float) -> tuple[dict, Optional[str]]:
+    """Backtest long, dans un processus à part : l'actif est refait à partir de ses bougies (le 5 min des actions est
+    déjà là ; celui des cryptos est demandé à Binance, fenêtre par fenêtre)."""
+    symbole, crypto, jour, h4, maintenant, cinq = donnees
+    actif = sr.Actif(symbole, crypto, jour, h4, maintenant, sr.http_binance() if crypto else None)
+    if cinq is not None:
+        servir_5m(actif, cinq)
+    return calculer(actif, limite, regles, annees)
+
+
+def calculer(actif: sr.Actif, limite: pd.Timestamp, regles: tuple, annees: float) -> tuple[dict, Optional[str]]:
+    long = annees > ANNEES
     res = {g: ([], {}) for g in regles}
     try:
         cache: dict = {}
-        if long and not actif.crypto:
-            precharger_5m(actif, max(limite - pd.Timedelta(days=200), pd.Timestamp(DEBUT_5M, tz="UTC")))
         recul = round(SEANCES_PAR_AN * annees * (1.45 if actif.crypto else 1)) if long else sr.ms.RECUL
         for g in regles:
             mr.regle_par_fil(**REGLES[g])
@@ -258,10 +304,6 @@ def analyser(actif: sr.Actif, limite: pd.Timestamp, regles: tuple = ("non",), an
     finally:
         mr.regle_par_fil()
         actif._cinq.clear()
-        actif.__dict__.pop("_barres_5m", None)     # libère le 5 min préchargé
-        if long:
-            actif.h4 = actif.h4.iloc[:0]
-            actif._series.clear()
 
 
 def _ligne(nom: str, t: pd.DataFrame) -> str:
@@ -476,7 +518,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
     p.add_argument("--regles", "--deux-bougies", dest="deux_bougies", nargs="*", choices=list(REGLES), default=None,
-                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5 ; "
+                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue ; "
                         "--deux-bougies seul : « les-deux » ; plusieurs : un dossier par règle dans --sortie")
     p.add_argument("--annees", type=float, default=ANNEES,
                    help="années d'historique ; plus de 2 : backtest long, depuis 2016 au plus (voir l'en-tête)")
@@ -527,11 +569,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     echecs: list[str] = []
     faits = 0
     file = iter(actifs)
-    with ThreadPoolExecutor(sr.TRAVAILLEURS) as ex:
+    # Backtest long : un processus par cœur pour le calcul (« spawn » : les fils du chargement ne sont pas copiés),
+    # et assez de fils pour que le téléchargement ait toujours un actif d'avance.
+    coeurs = os.cpu_count() or 2
+    processus = (ProcessPoolExecutor(coeurs, mp_context=multiprocessing.get_context("spawn"))
+                 if args.annees > ANNEES else None)
+    fils = coeurs + 3 if processus is not None else sr.TRAVAILLEURS
+    with ThreadPoolExecutor(fils) as ex:
         en_cours = {}
         for a in file:
-            en_cours[ex.submit(analyser, a, limite, regles, args.annees)] = a
-            if len(en_cours) >= sr.TRAVAILLEURS * 2:
+            en_cours[ex.submit(analyser, a, limite, regles, args.annees, processus)] = a
+            if len(en_cours) >= fils:
                 break
         while en_cours:
             finis, _ = wait(en_cours, return_when=FIRST_COMPLETED)
@@ -557,7 +605,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                 if time.monotonic() - debut < args.minutes * 60:
                     nxt = next(file, None)
                     if nxt is not None:
-                        en_cours[ex.submit(analyser, nxt, limite, regles, args.annees)] = nxt
+                        en_cours[ex.submit(analyser, nxt, limite, regles, args.annees, processus)] = nxt
+    if processus is not None:
+        processus.shutdown()
     for g in regles:
         infos = {"date": maintenant.strftime("%d/%m/%Y"), "actifs": faits, "univers": len(actifs),
                  "minutes": (time.monotonic() - debut) / 60, "echecs": len(echecs), "rejets": rejets[g], "regle": g, "annees": args.annees}

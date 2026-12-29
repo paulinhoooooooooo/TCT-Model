@@ -88,14 +88,35 @@ RETOUR_PAR_MECHE = True
 # regle_par_fil() les change pour un seul fil (plusieurs essais en parallèle dans le backtest).
 DEUX_BOUGIES_RETOUR = False
 DEUX_BOUGIES_TOUCHE3 = False
+# Essais du 29/12/2026 (cas KEYS 3D ; backtest seulement tant qu'ils valent False) :
+# PLUS_BAS_2E_TOUCHE : la zone et la liquidité de la 3e touche partent du point le plus bas (haut pour une distribution)
+#   entre la 2e touche et le retour au 0,5, même sans point du Zig Zag. Avant : le point du Zig Zag qui a décalé le
+#   range, même si le prix est descendu plus bas ensuite (KEYS : 257,93 le 05/11 au lieu de 255,24 le 25/11).
+# ZONE_DEPUIS_LA_VUE : la zone est cherchée à partir de la vue du range, puis en descendant vue par vue (3D, 2D, D,
+#   4h…). Avant : à partir du D pour un range 2D, 3D ou 5D, et W puis D pour un range W.
+# LIQUIDITE_DEPUIS_LA_VUE : pareil pour la liquidité.
+PLUS_BAS_2E_TOUCHE = False
+ZONE_DEPUIS_LA_VUE = False
+LIQUIDITE_DEPUIS_LA_VUE = False
 _REGLE_FIL = threading.local()
 
 
 def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
-                  liquidite: Optional[float] = None) -> None:
+                  liquidite: Optional[float] = None, plus_bas: Optional[bool] = None,
+                  zone_vue: Optional[bool] = None, liquidite_vue: Optional[bool] = None) -> None:
     """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
-    3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE)."""
+    3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE), zone et liquidité prises au point le
+    plus bas de la 2e touche (PLUS_BAS_2E_TOUCHE), cherchées depuis la vue du range (*_DEPUIS_LA_VUE)."""
     _REGLE_FIL.retour, _REGLE_FIL.touche3, _REGLE_FIL.liquidite = retour, touche3, liquidite
+    _REGLE_FIL.plus_bas, _REGLE_FIL.zone_vue, _REGLE_FIL.liquidite_vue = plus_bas, zone_vue, liquidite_vue
+
+
+def regle_des_niveaux() -> tuple[bool, bool, bool]:
+    """(plus bas de la 2e touche, zone depuis la vue du range, liquidité depuis la vue du range) : règles du fil,
+    sinon celles du module."""
+    return tuple(d if (v := getattr(_REGLE_FIL, k, None)) is None else v
+                 for k, d in (("plus_bas", PLUS_BAS_2E_TOUCHE), ("zone_vue", ZONE_DEPUIS_LA_VUE),
+                              ("liquidite_vue", LIQUIDITE_DEPUIS_LA_VUE)))
 
 
 def limite_liquidite() -> float:
@@ -141,6 +162,10 @@ CASCADES = {
 # vues de la méthode du 17/12/2026 : zones et liquidité cherchées à partir du D
 CASCADES.update({ut: ["D", "4h", "1h", "30m", "15m", "5m"] for ut in ("2D", "3D", "5D")})
 CASCADES["M"] = ["W", "D", "4h", "1h", "30m", "15m", "5m"]
+# Essai du 29/12/2026 : à partir de la vue du range, puis vue par vue (W, 5D, 3D, 2D, D, 4h…)
+_DESCENTE = ["W", "5D", "3D", "2D", "D", "4h", "1h", "30m", "15m", "5m"]
+CASCADES_VUE = {ut: _DESCENTE[_DESCENTE.index(ut):] if ut in _DESCENTE else c for ut, c in CASCADES.items()}
+NON_ALIGNEES = ("5D", "3D", "2D")   # ces bougies peuvent commencer avant la bougie de la vue du dessus
 # BOS de la 3e touche (19/12/2026) : on passe aussi par le 3h et le 2h (après le 4h, avant le 1h), et par le
 # 45 min (après le 1h, avant le 30 min)
 _EN_PLUS_BOS = {"4h": ("3h", "2h"), "1h": ("45m",)}
@@ -576,6 +601,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     if retour_meche is None:
         retour_meche = RETOUR_PAR_MECHE
     r2, t2 = regle_deux_bougies() if pivots is not None else (False, False)   # règle des 2 bougies (essai)
+    plus_bas = regle_des_niveaux()[0]                                         # essai du 29/12/2026
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
     for k in COTES:
@@ -599,7 +625,8 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
             # Zone et liquidité de la 2e touche (19/12/2026) : ce sont elles que vise la 3e touche, plus celles
             # de la 1re. Bougie du point extrême de la 2e touche (le nouveau haut ou bas si le côté s'est
             # décalé), jambe jusqu'à ce retour au milieu.
-            j = barre_extreme[k] if a_recalculer[k] else point_de_la_touche(k, s.barres_touches[-1], i)
+            j = (barre_extreme[k] if a_recalculer[k] and not (plus_bas and s.touches == TOUCHES_ALERTE)
+                 else point_de_la_touche(k, s.barres_touches[-1], i))
             s.seuil = recalcul(k, j, i, haut, bas)
             a_recalculer[k] = False
             ev.append({"type": "seuil_recalcule", "barre": i, "cote": k})
@@ -683,7 +710,10 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                             armer(k, i)           # retour au 0,5 du range décalé, avant sa validation
                         elif cotes[k].arme and recalcul is not None:
                             # déjà revenu au 0,5 (mesuré sur le range décalé) : zone et liquidité du nouvel extrême
-                            cotes[k].seuil = recalcul(k, barre_extreme[k], i, haut, bas)
+                            j = barre_extreme[k]
+                            if plus_bas and s2.alerte is not None:
+                                j = point_de_la_touche(k, s2.barres_touches[1], s2.alerte)
+                            cotes[k].seuil = recalcul(k, j, i, haut, bas)
                             a_recalculer[k] = False
                             ev.append({"type": "seuil_recalcule", "barre": i, "cote": k})
         mid = (haut + bas) / 2
@@ -791,7 +821,23 @@ def _position_extreme(df: pd.DataFrame, debut: pd.Timestamp, fin: pd.Timestamp, 
     return int(pos[k])
 
 
-APRES_BOUGIE_1 = {"M": pd.Timedelta(days=100), "W": pd.Timedelta(days=22)}   # pour voir les 2 bougies suivantes
+# pour voir les 2 bougies suivantes
+APRES_BOUGIE_1 = {"M": pd.Timedelta(days=100), "W": pd.Timedelta(days=22), "5D": pd.Timedelta(days=22),
+                  "3D": pd.Timedelta(days=16), "2D": pd.Timedelta(days=12)}
+AVANT_BOUGIE_1 = pd.Timedelta(days=12)     # une bougie 5D peut commencer jusqu'à 4 séances avant la vue du dessus
+
+
+def _bougie_du_point(barres: "SourceBarres", df: pd.DataFrame, debut: pd.Timestamp, fin: pd.Timestamp,
+                     cote: str) -> Optional[int]:
+    """Position dans `df` (bougies 5D, 3D ou 2D) de celle qui contient le point extrême de [debut, fin) : elle peut
+    commencer avant `debut`, les bougies de n jours ne sont pas alignées entre elles."""
+    d = barres("D", debut, fin)
+    if d is None or d.empty:
+        return None
+    d = d.reset_index(drop=True)
+    quand = d.at[_position_extreme(d, debut, fin, cote), "start"]
+    avant = np.flatnonzero((df["start"] <= quand).to_numpy())
+    return int(avant[-1]) if len(avant) and df["end"].iat[avant[-1]] > quand else None
 
 
 def zone_offre_demande(barres: SourceBarres, cascade: list[str], cote: str, debut: pd.Timestamp,
@@ -808,11 +854,14 @@ def zone_offre_demande(barres: SourceBarres, cascade: list[str], cote: str, debu
     avant le 19/12, la bougie 3 n'était pas chargée en W, on partait donc du D). `meche_min` n'est plus utilisé
     (ancienne règle des 40 %)."""
     for ut in cascade:
-        df = barres(ut, debut, fin + max(apres, APRES_BOUGIE_1.get(ut, apres)))   # la bougie 1 et les 2 suivantes
+        libre = ut in NON_ALIGNEES                 # bougies de n jours : la bougie 1 peut commencer avant `debut`
+        df = barres(ut, debut - AVANT_BOUGIE_1 if libre else debut,
+                    fin + max(apres, APRES_BOUGIE_1.get(ut, apres)))              # la bougie 1 et les 2 suivantes
         if df is None or df.empty:
             continue
         df = df.reset_index(drop=True)
-        k = _position_extreme(df, debut, fin, cote)
+        k = (_bougie_du_point(barres, df, debut, fin, cote) if libre
+             else _position_extreme(df, debut, fin, cote))
         if k is None or k + 2 >= len(df):
             continue
         h1, l1 = float(df.at[k, "high"]), float(df.at[k, "low"])
@@ -836,7 +885,11 @@ def niveau_liquidite(barres: SourceBarres, cascade: list[str], cote: str, debut:
         if df is None or df.empty:
             continue
         df = df.reset_index(drop=True)
-        k = _position_extreme(df, debut, fin, cote)
+        if ut in NON_ALIGNEES:                     # rien après le retour au milieu (bougie pas finie à ce moment)
+            df = df[df["end"] <= fin_jambe]
+            k = _bougie_du_point(barres, df, debut, fin, cote) if len(df) else None
+        else:
+            k = _position_extreme(df, debut, fin, cote)
         if k is None:
             continue
         hi, lo, cl = (df[x].to_numpy(float) for x in ("high", "low", "close"))
@@ -991,13 +1044,14 @@ def seuil_cote(df: pd.DataFrame, ut: str, barres: SourceBarres, cote: str, barre
     """Zone et liquidité d'un côté du range : autour de la bougie de son extrême (le haut pour une
     distribution, le bas pour une accumulation), sur la jambe qui va jusqu'au retour au milieu.
     La liquidité doit être entre 0 et 0,25 (ou 0,75 et 1) du range (haut, bas)."""
-    cascade = CASCADES[ut]
+    _, zone_vue, liquidite_vue = regle_des_niveaux()
     niv = niveaux(haut, bas)
     debut, fin = df.at[barre_extreme, "start"], df.at[barre_extreme, "end"]
     fin_jambe = df.at[min(barre_milieu, len(df) - 1), "end"]
     limite = niv["0.25"] if cote == "haut" else niv["0.75"]
-    zone = zone_offre_demande(barres, cascade, cote, debut, fin, meche_min, limite=limite)
-    liq = niveau_liquidite(barres, cascade, cote, debut, fin, fin_jambe, niv["0.5"],
+    zone = zone_offre_demande(barres, (CASCADES_VUE if zone_vue else CASCADES)[ut], cote, debut, fin, meche_min,
+                              limite=limite)
+    liq = niveau_liquidite(barres, (CASCADES_VUE if liquidite_vue else CASCADES)[ut], cote, debut, fin, fin_jambe, niv["0.5"],
                            niveau_cote(haut, bas, cote, limite_liquidite()))
     return Seuil(zone=zone, liquidite=liq)
 

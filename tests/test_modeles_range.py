@@ -549,3 +549,79 @@ def test_liquidite_de_la_3e_touche_jusqu_au_0_5():
     finally:
         mr.regle_par_fil()
     assert mr.limite_liquidite() == 0.5
+
+
+def _vues(prix, debut="2026-01-02"):
+    """Bougies D (actions) à partir de (open, high, low, close), leurs vues 2D, 3D, 5D, et barres(ut, debut, fin)."""
+    import methode_simple as ms
+    st = pd.bdate_range(debut, periods=len(prix), tz="America/New_York") + pd.Timedelta(hours=9.5)
+    o, h, l, c = zip(*prix)
+    d = pd.DataFrame({"start": st.tz_convert("UTC"), "end": (st + pd.Timedelta(hours=6.5)).tz_convert("UTC"),
+                      "open": o, "high": h, "low": l, "close": c})
+    series = {"D": d, **{f"{n}D": ms.bougies_n_jours(d, n, False) for n in (2, 3, 5)}}
+
+    def source(ut, debut, fin):
+        if ut not in series:
+            return None
+        x = series[ut]
+        return x[(x["start"] >= debut) & (x["start"] < fin)].reset_index(drop=True)
+    return series, source
+
+
+# KEYS du 18/11 au 08/12/2026 ; 5 séances avant : les bougies 2D et 3D tombent comme sur le graphique
+KEYS = [(300, 301, 299, 300)] * 5 + [
+    (289.67, 290.06, 281.74, 286.30), (293.34, 298.96, 281.07, 281.42), (281.86, 285.55, 260.41, 261.51),
+    (284.06, 293.36, 284.06, 289.63), (280.59, 283.48, 268.92, 272.22), (259.00, 269.75, 255.24, 267.69),
+    (275.00, 279.06, 272.23, 278.74), (285.00, 290.54, 282.04, 287.30), (293.22, 300.73, 289.99, 300.29),
+    (296.00, 301.47, 295.87, 298.87), (305.00, 310.67, 302.91, 303.03), (294.39, 296.74, 287.14, 291.74),
+    (281.55, 291.09, 279.58, 290.51), (290.81, 295.43, 287.81, 295.17)]
+
+
+def test_zone_cherchee_depuis_la_vue_du_range():
+    # KEYS 3D (29/12/2026) : pas de FVG en 3D, FVG en 2D (bougie des 25 et 27/11) ; avant : la bougie D du 25/11
+    series, source = _vues(KEYS)
+    vue = series["3D"]
+    (j,) = np.flatnonzero(vue["low"] == 255.24)
+    args = ("bas", vue["start"][j], vue["end"][j])
+    z = mr.zone_offre_demande(source, mr.CASCADES["3D"], *args, limite=287.19)
+    assert (z.ut, z.bas, z.haut) == ("D", 255.24, 269.75)
+    z = mr.zone_offre_demande(source, mr.CASCADES_VUE["3D"], *args, limite=287.19)
+    assert (z.ut, z.bas, z.haut) == ("2D", 255.24, 279.06)
+    # zone 2D au-dessus du 0,25 du range : on descend en D
+    z = mr.zone_offre_demande(source, mr.CASCADES_VUE["3D"], *args, limite=275.0)
+    assert (z.ut, z.haut) == ("D", 269.75)
+    assert mr.CASCADES_VUE["5D"][:4] == ["5D", "3D", "2D", "D"] and mr.CASCADES_VUE["W"][:3] == ["W", "5D", "3D"]
+    assert mr.CASCADES_VUE["D"] == mr.CASCADES["D"]
+
+
+def test_bougie_2d_qui_commence_avant_la_vue_du_dessus():
+    # le plus bas est le 1er jour de la 2e bougie 3D ; la bougie 2D qui le contient a commencé la veille
+    series, source = _vues([(110, 111, 109, 110)] * 3 + [(100, 101, 90, 100), (104, 105, 103, 104)]
+                           + [(112, 113, 111, 112)] * 4)
+    vue, deux, d = series["3D"].iloc[1], series["2D"], series["D"]
+    assert vue["low"] == 90 and vue["start"] == d["start"][3] and deux["start"][1] == d["start"][2]
+    assert mr._bougie_du_point(source, deux, vue["start"], vue["end"], "bas") == 1
+
+
+def test_zone_et_liquidite_au_point_le_plus_haut_de_la_2e_touche(monkeypatch):
+    # 2e touche à 121,2 : point du Zig Zag, le range se décale ; puis 122,7 sans Zig Zag avant le retour au 0,5
+    suite = [119, 117, 115, 118, 121.5, 122.5, 109]
+    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + suite)
+    i_zigzag, i_plus_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2), len(df) - 1
+    assert df["high"].iloc[-2:].max() == pytest.approx(122.7)
+
+    def bougies(plus_bas):
+        appels = []
+
+        def recalcul(cote, barre_extreme, barre_milieu, haut, bas):
+            appels.append((cote, barre_extreme, round(haut, 2)))
+            return mr.Seuil()
+        monkeypatch.setattr(mr, "PLUS_BAS_2E_TOUCHE", plus_bas)
+        rng = mr.detecter_ranges(df, seuils=lambda r: {"haut": mr.Seuil(), "bas": mr.Seuil()}, mouvement_min=None,
+                                 recalcul=recalcul)[0]
+        assert rng.cotes["haut"].alerte == len(df) - 1
+        return appels
+    assert bougies(False) == [("haut", i_zigzag, 121.2)]
+    ((cote, barre, haut),) = bougies(True)
+    assert cote == "haut" and haut == 121.2                       # le haut du range ne bouge pas
+    assert barre in (i_plus_haut - 1, i_plus_haut) and df["high"][barre] == pytest.approx(122.7)
