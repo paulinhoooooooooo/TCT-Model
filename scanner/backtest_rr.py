@@ -512,6 +512,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--sortie", default="outputs/comparaison")
     p.add_argument("--minutes", type=float, default=130, help="temps donné à l'analyse (on ne lance plus d'actif après)")
     p.add_argument("--symboles", help="liste séparée par des virgules ; défaut : tout l'univers")
+    p.add_argument("--univers", choices=("scanner", "sp600"), default="scanner",
+                   help="scanner : S&P 500, Euro Stoxx 50 coté à New York et cryptos ; sp600 : S&P SmallCap 600")
     p.add_argument("--graine", type=int, default=19122026)
     p.add_argument("--cadence", type=float, default=None,
                    help="secondes entre deux requêtes Alpaca (0,32 seul ; plus lent quand plusieurs passages tournent)")
@@ -546,6 +548,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.symboles:
         demandes = [s.strip().upper() for s in args.symboles.split(",") if s.strip()]
         actions, cryptos = [s for s in demandes if "/" not in s], [s for s in demandes if "/" in s]
+    elif args.univers == "sp600":
+        actions, cryptos = sr.univers_petites(), []
     else:
         actions = sr.univers_actions()
         actions += [s for s in sr.univers_europe_us() if s not in actions]

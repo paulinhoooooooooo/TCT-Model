@@ -140,6 +140,11 @@ def univers_actions(http: Optional[ap.Http] = None) -> list[str]:
     return list(secours["symbole"])
 
 
+def univers_petites() -> list[str]:
+    """S&P SmallCap 600 (liste du 24/12/2026, Wikipédia) : backtest seulement (29/12/2026), pas dans le scanner."""
+    return pd.read_csv(HERE / "donnees" / "sp600.csv", keep_default_na=False)["symbole"].tolist()
+
+
 def univers_europe_us() -> list[str]:
     """Sociétés de l'Euro Stoxx 50 aussi cotées à New York : cours Alpaca en dollars, comme le S&P 500
     (le graphique en euros peut un peu différer, à cause du change). Liste à revoir chaque septembre."""
