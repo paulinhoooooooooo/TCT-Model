@@ -162,6 +162,7 @@ CASCADES = {
 # vues de la méthode du 17/12/2026 : zones et liquidité cherchées à partir du D
 CASCADES.update({ut: ["D", "4h", "1h", "30m", "15m", "5m"] for ut in ("2D", "3D", "5D")})
 CASCADES["M"] = ["W", "D", "4h", "1h", "30m", "15m", "5m"]
+CASCADES["8h"] = ["8h", "4h", "1h", "30m", "15m", "5m"]          # vue 8h, cryptos (29/12/2026)
 # Essai du 29/12/2026 : à partir de la vue du range, puis vue par vue (W, 5D, 3D, 2D, D, 4h…)
 _DESCENTE = ["W", "5D", "3D", "2D", "D", "4h", "1h", "30m", "15m", "5m"]
 CASCADES_VUE = {ut: _DESCENTE[_DESCENTE.index(ut):] if ut in _DESCENTE else c for ut, c in CASCADES.items()}

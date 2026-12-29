@@ -283,3 +283,34 @@ def test_range_qui_debute_par_un_bos_cas_hrl():
     assert ms.debute_par_un_bos(p, p[3], p[4]) is True       # 21,07 → 25,16 : 25,16 dépasse 23,97
     assert ms.debute_par_un_bos(p, p[4], p[5]) is True       # 25,16 → 19,18 : même point haut
     assert ms.debute_par_un_bos(p, p[0], p[1]) is None       # pas de sommet avant
+
+
+def test_vues_4h_et_8h_ne_changent_rien_aux_ranges_deja_trouves():
+    # 29/12/2026 : 4h (8h pour les cryptos) cherchés après le D ; du 4h on monte au 8h, puis au D
+    from zigzag import Pivot
+    a, b, c = Pivot(3, 90.0, "bas", 5), Pivot(8, 110.0, "haut", 10), Pivot(12, 95.0, "bas", 14)
+    pv = [a, b, c]
+    x = pd.DataFrame({"x": range(20)})
+    assert ms.choisir_vue({"4h": x, "8h": x, "D": x}, {"4h": pv, "8h": pv, "D": pv}, a, b, "4h")[0] == "D"
+    assert ms.choisir_vue({"4h": x, "D": x}, {"4h": pv, "D": pv}, a, b, "4h")[0] == "D"      # action : pas de 8h
+    assert ms.choisir_vue({"4h": x, "8h": x, "D": x}, {"4h": pv, "8h": [], "D": pv}, a, b, "4h")[0] == "4h"
+    assert ms.petites_unites({"4h": 1, "D": 2}, "4h") == () and ms.petites_unites({"4h": 1, "D": 2}, "8h") == (1,)
+
+    # marche au hasard : les ranges du D et au-dessus sont les mêmes avec ou sans les vues fines
+    rng = np.random.default_rng(3)
+    p = 100 * np.exp(np.cumsum(rng.normal(0, 0.02, 6 * 300)))
+    st = pd.date_range("2026-01-01", periods=len(p), freq="4h", tz="UTC")
+    o = np.r_[p[0], p[:-1]]
+    q = pd.DataFrame({"start": st, "end": st + pd.Timedelta(hours=4), "open": o, "high": np.maximum(o, p) * 1.002,
+                      "low": np.minimum(o, p) * 0.998, "close": p})
+
+    def par(n):
+        return q.groupby(np.arange(len(q)) // n).agg(start=("start", "first"), end=("end", "last"), open=("open", "first"),
+                                                     high=("high", "max"), low=("low", "min"), close=("close", "last"))
+    d = par(6)
+    series = {"4h": q, "8h": par(2), "D": d, **{f"{n}D": ms.bougies_n_jours(d, n, True) for n in (2, 3, 5)}}
+    def cle(r):
+        return r[0], r[1].a.prix, r[1].b.prix, r[1].haut, r[1].bas, r[1].mort
+    sans, avec = ms.ranges_methode(series), ms.ranges_methode(series, fines=ms.VUES_FINES)
+    assert [cle(r) for r in avec[:len(sans)]] == [cle(r) for r in sans]
+    assert {r[0] for r in avec[len(sans):]} >= {"4h"}

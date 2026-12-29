@@ -369,6 +369,8 @@ class Actif:
                 df = ms.bougies_mois(self.jour, self.crypto, NY)
             elif ut == "D":
                 df = self.jour
+            elif ut == "8h":                         # cryptos (29/12/2026) : bougies de 0 h, 8 h et 16 h UTC
+                df = agreger(self.h4.rename(columns={"start": "t"}), 480, False) if self.crypto else self.h4.iloc[:0]
             else:
                 df = self.h4
             self._series[ut] = terminees(df, self.maintenant)
@@ -401,7 +403,7 @@ class Actif:
             par_jour = 24 * 60 / MINUTES[ut] if self.crypto else (FERMETURE - OUVERTURE) / MINUTES[ut]
             if (fin - debut).total_seconds() / 86400 * par_jour > MAX_BOUGIES_FENETRE:
                 return pd.DataFrame(columns=["start", "end", "open", "high", "low", "close"])
-        if ut in ("W", "D") or ut in ms.JOURS_VUE:
+        if ut in ("W", "D", "8h") or ut in ms.JOURS_VUE:
             df = self.serie(ut)
         elif ut == "4h" and not self.h4.empty and self.h4["start"].iloc[0] <= debut:
             df = self.serie("4h")
@@ -681,9 +683,10 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
                         df.at[c, "end"], cible, limite=limite)
     if bos is None or bos.casse is not None:
         return bos
-    # après les bougies regardées dans l'unité du BOS : bougies D. Si le prix va plus bas sans casser le BOS, ce
-    # nouveau plus bas devient le 3e point et le BOS est recherché à nouveau dans toute la cascade (19/12/2026)
-    jour = actif.serie("D").reset_index(drop=True)
+    # après les bougies regardées dans l'unité du BOS : bougies D (4h pour un range 4h ou 8h, dont la bougie finit en
+    # cours de journée). Si le prix va plus bas sans casser le BOS, ce nouveau plus bas devient le 3e point et le BOS
+    # est recherché à nouveau dans toute la cascade (19/12/2026)
+    jour = actif.serie("4h" if ut in ms.VUES_FINES else "D").reset_index(drop=True)
     depart = bos.vu_jusqu_a if bos.vu_jusqu_a is not None else df.at[c, "end"]
     suite = np.flatnonzero((jour["start"] >= depart).to_numpy())
     if not len(suite):
@@ -716,7 +719,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     niv = mr.niveaux(rng.haut, rng.bas)
     # Cours : la dernière clôture D si elle est plus récente que la dernière bougie terminée de la vue
     # (en W, la semaine en cours compte déjà ; 18/12/2026)
-    jour = actif.serie("D") if ut not in ("D", "4h") else None
+    jour = actif.serie("D") if ut not in ("D",) + ms.VUES_FINES else None
     dernier = cours_actuel(df, jour)
     hauteur = rng.haut - rng.bas
     ligne = {
@@ -879,13 +882,37 @@ def analyser_actif(actif: Actif, recent_jours: int = JOURS_ALERTE, uts: Iterable
     return lignes
 
 
-def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp, recul: int = ms.RECUL) -> list[dict]:
+def caler_sur_le_jour(h4: pd.DataFrame, jour: pd.DataFrame) -> pd.DataFrame:
+    """Actions : bougies 4h dont le plus haut et le plus bas de chaque séance sont ceux de la bougie D (les 30 min
+    d'Alpaca s'en écartent parfois d'un centime). Sans cela, un range vu en 4h et en D n'aurait pas les mêmes prix :
+    il serait compté deux fois et ne monterait pas de vue (29/12/2026)."""
+    if h4.empty or jour.empty:
+        return h4
+    x = h4.reset_index(drop=True).copy()
+    cle = x["start"].dt.tz_convert(NY).dt.normalize()
+    d = jour.set_index(jour["start"].dt.tz_convert(NY).dt.normalize())
+    d = d[~d.index.duplicated()]
+    for col, choix in (("high", "idxmax"), ("low", "idxmin")):
+        barres = getattr(x.groupby(cle)[col], choix)()          # la bougie 4h du plus haut (bas) de chaque séance
+        barres = barres[barres.index.isin(d.index)]
+        x.loc[barres.to_numpy(), col] = d.loc[barres.index, col].to_numpy(float)
+    x["high"] = x[["open", "high", "close"]].max(axis=1)
+    x["low"] = x[["open", "low", "close"]].min(axis=1)
+    return x
+
+
+def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp, recul: int = ms.RECUL,
+                         fines: tuple = ms.VUES_FINES) -> list[dict]:
     """Méthode du 17/12/2026 (sans BOS, methode_simple.py) : baisse (ou hausse) de plus de 10 %, range du
     point le plus bas (ou haut) au rebond, validé au retour au 0,5, suivi sur la vue la plus haute où il
     reste visible. Vivants, ou morts depuis moins de `limite`. `recul` : bougies D où l'on cherche le premier
-    point (backtest sur plus de 2 ans)."""
+    point (backtest sur plus de 2 ans). `fines` : vues sous le D, 4h et 8h (29/12/2026 ; 8h : cryptos)."""
     series = {ut: actif.serie(ut) for ut in ms.VUES}
+    if "8h" in fines and actif.crypto:
+        series["8h"] = actif.serie("8h")
     series["4h"] = actif.serie("4h")                 # ordre dans une bougie D (retour au 0,5 par la mèche)
+    if "4h" in fines and not actif.crypto:
+        series["4h"] = caler_sur_le_jour(series["4h"], series["D"])
 
     def seuils_vue(ut, df):
         def seuils(rng: mr.RangeTCT):
@@ -900,7 +927,7 @@ def ranges_de_la_methode(actif: Actif, limite: pd.Timestamp, recul: int = ms.REC
         return recalcul
 
     lignes = []
-    for ut, rng, ampleur in ms.ranges_methode(series, seuils_vue, recalcul_vue, recul):
+    for ut, rng, ampleur in ms.ranges_methode(series, seuils_vue, recalcul_vue, recul, fines):
         df = series[ut]
         if rng.vivant or df.at[rng.mort, "end"] >= limite:
             ln = decrire(actif, ut, df, rng)
@@ -1083,7 +1110,8 @@ def rapport(lignes: list[dict], nouvelles: list[dict], maintenant: pd.Timestamp,
         "## 📲 Notification : méthode du 17/12/2026 (sans BOS)",
         "",
         "_Baisse (ou hausse) de plus de 10 %, range du point le plus bas (ou haut) au rebond, validé au retour "
-        "au 0,5 ; vue la plus haute (D, 2D, 3D, 5D, W, M) où le range reste visible ; 2 touches + retour au "
+        "au 0,5 ; cherché à partir du 4h (8h pour les cryptos), vue la plus haute (4h, 8h, D, 2D, 3D, 5D, W) où il "
+        "reste visible ; 2 touches + retour au "
         "0,5, 3e touche attendue. Les tableaux suivants gardent aussi les ranges des anciennes règles._",
         "",
     ]

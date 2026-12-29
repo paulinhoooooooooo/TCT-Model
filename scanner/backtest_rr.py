@@ -293,7 +293,7 @@ def calculer(actif: sr.Actif, limite: pd.Timestamp, regles: tuple, annees: float
         for g in regles:
             mr.regle_par_fil(**REGLES[g])
             trades, rejets = res[g]
-            for ln in sr.ranges_de_la_methode(actif, limite, recul):
+            for ln in sr.ranges_de_la_methode(actif, limite, recul, fines=()):       # vues D à W seulement
                 t, r = trades_de_la_ligne(actif, ln, cache, sl_au_3e=long)
                 trades += t
                 for k, v in r.items():
