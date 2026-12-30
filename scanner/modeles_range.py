@@ -98,17 +98,24 @@ DEUX_BOUGIES_TOUCHE3 = False
 PLUS_BAS_2E_TOUCHE = True
 ZONE_DEPUIS_LA_VUE = True
 LIQUIDITE_DEPUIS_LA_VUE = False
+# NIVEAUX_RANGE_DEVIE (essai du 30/12/2026, cas WYNN ; pas activé) : la 2e touche est passée sous le bas (au-dessus du
+#   haut) et le prix est revenu au 0,5 mesuré depuis ce nouvel extrême. La jambe de la liquidité s'arrête à CE retour au
+#   0,5, et les limites 0,25 et 0,5 se mesurent sur ce range. Avant, tant que l'extrême n'était pas validé par le Zig Zag,
+#   la jambe allait jusqu'au 0,5 de l'ancien range, plus loin : un creux fait après le retour au 0,5 comptait.
+NIVEAUX_RANGE_DEVIE = False
 _REGLE_FIL = threading.local()
 
 
 def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
                   liquidite: Optional[float] = None, plus_bas: Optional[bool] = None,
-                  zone_vue: Optional[bool] = None, liquidite_vue: Optional[bool] = None) -> None:
+                  zone_vue: Optional[bool] = None, liquidite_vue: Optional[bool] = None,
+                  devie: Optional[bool] = None) -> None:
     """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
     3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE), zone et liquidité prises au point le
     plus bas de la 2e touche (PLUS_BAS_2E_TOUCHE), cherchées depuis la vue du range (*_DEPUIS_LA_VUE)."""
     _REGLE_FIL.retour, _REGLE_FIL.touche3, _REGLE_FIL.liquidite = retour, touche3, liquidite
     _REGLE_FIL.plus_bas, _REGLE_FIL.zone_vue, _REGLE_FIL.liquidite_vue = plus_bas, zone_vue, liquidite_vue
+    _REGLE_FIL.devie = devie
 
 
 def regle_des_niveaux() -> tuple[bool, bool, bool]:
@@ -117,6 +124,12 @@ def regle_des_niveaux() -> tuple[bool, bool, bool]:
     return tuple(d if (v := getattr(_REGLE_FIL, k, None)) is None else v
                  for k, d in (("plus_bas", PLUS_BAS_2E_TOUCHE), ("zone_vue", ZONE_DEPUIS_LA_VUE),
                               ("liquidite_vue", LIQUIDITE_DEPUIS_LA_VUE)))
+
+
+def niveaux_du_range_devie() -> bool:
+    """NIVEAUX_RANGE_DEVIE : règle du fil, sinon celle du module."""
+    v = getattr(_REGLE_FIL, "devie", None)
+    return NIVEAUX_RANGE_DEVIE if v is None else v
 
 
 def limite_liquidite() -> float:
@@ -265,6 +278,7 @@ class Cote:
     alerte: Optional[int] = None           # bougie du retour au milieu qui suit la 2e touche
     complet: Optional[int] = None          # bougie de la 3e touche : modèle complet de ce côté
     seuil: Optional[Seuil] = None
+    devie: Optional[float] = None          # extrême de la 2e touche, pas encore validé par le Zig Zag (NIVEAUX_RANGE_DEVIE)
     point2: Optional[int] = None           # règle des 2 bougies : bougie du point du Zig Zag de la 2e touche
 
 
@@ -603,6 +617,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
         retour_meche = RETOUR_PAR_MECHE
     r2, t2 = regle_deux_bougies() if pivots is not None else (False, False)   # règle des 2 bougies (essai)
     plus_bas = regle_des_niveaux()[0]                                         # 30/12/2026
+    devie = niveaux_du_range_devie()
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
     for k in COTES:
@@ -628,7 +643,9 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
             # décalé), jambe jusqu'à ce retour au milieu.
             j = (barre_extreme[k] if a_recalculer[k] and not (plus_bas and s.touches == TOUCHES_ALERTE)
                  else point_de_la_touche(k, s.barres_touches[-1], i))
-            s.seuil = recalcul(k, j, i, haut, bas)
+            s.devie = provisoire(k) if devie else None
+            s.seuil = recalcul(k, j, i, haut if k == "bas" or s.devie is None else s.devie,
+                               bas if k == "haut" or s.devie is None else s.devie)
             a_recalculer[k] = False
             ev.append({"type": "seuil_recalcule", "barre": i, "cote": k})
         if s.touches == TOUCHES_ALERTE and s.alerte is None:
@@ -698,6 +715,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                     continue
                 if (k == "haut" and prix > haut) or (k == "bas" and prix < bas):
                     decale[k] = True
+                    s2.devie = None
                     if k == "haut":
                         haut = prix
                     else:
@@ -745,6 +763,8 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
                     # 2e touche : au même prix que la 1re ou au-delà (plus haute en haut, plus basse en bas),
                     # la zone et la liquidité ne suffisent pas (01/12/2026)
                     cible = extreme
+                elif s.devie is not None:             # niveaux mesurés sur le range dévié
+                    cible = s.seuil.prix(k, s.devie, ((s.devie + bas) if k == "haut" else (haut + s.devie)) / 2)
                 else:
                     cible = s.seuil.prix(k, extreme, mid) if s.seuil else extreme
                 if (k == "haut" and h[i] >= cible) or (k == "bas" and l[i] <= cible):

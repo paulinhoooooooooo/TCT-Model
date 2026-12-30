@@ -759,6 +759,9 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
     vol = volatilite(df)
     for cote in mr.COTES:
         s: mr.Cote = rng.cotes[cote]
+        # haut et bas pour ce côté : l'extrême de la 2e touche s'il n'est pas encore validé (NIVEAUX_RANGE_DEVIE)
+        rh = rng.haut if s.devie is None or cote == "bas" else s.devie
+        rb = rng.bas if s.devie is None or cote == "haut" else s.devie
         seuil = s.seuil or mr.Seuil()
         ligne[f"{cote}_touches"] = s.touches
         b2 = barre_de_la_touche(df["high"].values, df["low"].values, s.barres_touches, s.alerte, cote, 2)
@@ -770,15 +773,16 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         # note sur 5 : seulement pour un côté qui attend sa 3e touche
         e, a = ligne[f"{cote}_ecart_touches_12"], ligne[f"{cote}_attente_3e"]
         attend = s.touches == 2 and b1 is not None and b2 is not None
-        cible = seuil.prix(cote, rng.haut if cote == "haut" else rng.bas, niv["0.5"]) if attend else np.nan
+        cible = seuil.prix(cote, rh if cote == "haut" else rb, (rh + rb) / 2) if attend else np.nan
         chance = chance_d_atteindre(dernier, cible, cote, vol, e - a) if attend else np.nan
         ligne[f"{cote}_cible_3e"] = cible
         ligne[f"{cote}_bougies_restantes"] = e - a if attend else np.nan
         ligne[f"{cote}_volatilite"] = vol
         ligne[f"{cote}_chance_3e"] = chance
-        gain = gain_du_range(cote, rng.haut, rng.bas)
+        gain = gain_du_range(cote, rh, rb)
+        ligne[f"{cote}_range_haut"], ligne[f"{cote}_range_bas"] = rh, rb      # range vu de ce côté
         ligne[f"{cote}_gain"] = gain
-        ligne[f"{cote}_note"] = (max(0.0, note_sur_5(chance, e, a, gain) - malus_cible(cote, cible, rng.haut, rng.bas))
+        ligne[f"{cote}_note"] = (max(0.0, note_sur_5(chance, e, a, gain) - malus_cible(cote, cible, rh, rb))
                                  if attend else np.nan)
         # 3e touche faite à l'heure : le modèle reste affiché (18/12/2026). La touche est datée au point le plus
         # bas (ou le plus haut) qui suit, jusqu'au retour au 0,5 ou jusqu'à la cassure du BOS, qui fixe ce point
@@ -787,14 +791,14 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         # avant : le plus bas du 2e et du 3e point). Le 0,25 ne sert plus qu'à la liquidité.
         c = s.complet
         hv, lv = df["high"].values, df["low"].values
-        milieu = (rng.haut + rng.bas) / 2
+        milieu = (rh + rb) / 2
         b3 = barre_extreme_apres(hv, lv, c, milieu, cote)
         a_l_heure = (s.touches >= mr.TOUCHES_MODELE and c is not None and b1 is not None and b2 is not None
                      and b3 - b2 <= b2 - b1)
         bos, cible3, jour3 = None, np.nan, None
         if a_l_heure:
-            cible3 = seuil.prix(cote, rng.bas if cote == "bas" else rng.haut, milieu)
-            quart = mr.niveau_cote(rng.haut, rng.bas, cote, mr.limite_liquidite())   # 0,25 côté touche
+            cible3 = seuil.prix(cote, rb if cote == "bas" else rh, milieu)
+            quart = mr.niveau_cote(rh, rb, cote, mr.limite_liquidite())   # 0,25 côté touche
             bos = bos_de_la_3e_touche(actif, ut, df, cote, cible3, b2, c, quart)
             if bos is not None and bos.casse is not None:
                 jb = int(np.searchsorted(df["start"].values, np.datetime64(bos.casse.tz_convert("UTC").tz_localize(None)),
@@ -831,7 +835,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_touche3_date"] = date3
         if touchee:
             ligne[f"{cote}_chance_3e"] = 1.0
-            ligne[f"{cote}_note"] = max(0.0, note_touche_faite(e, b3 - b2, gain) - malus_cible(cote, cible3, rng.haut, rng.bas))
+            ligne[f"{cote}_note"] = max(0.0, note_touche_faite(e, b3 - b2, gain) - malus_cible(cote, cible3, rh, rb))
         ligne[f"{cote}_complet_le"] = date3
         ligne[f"{cote}_retour_milieu"] = s.arme
         ligne[f"{cote}_alerte_le"] = _jour_iso(df.at[s.alerte, "end"]) if s.alerte is not None else ""

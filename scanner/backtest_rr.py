@@ -174,7 +174,8 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = 
             rejet("BOS cassé après la fin du temps")
             continue
         note = max(0.0, sr.note_touche_faite(e, b3 - b2, ln[f"{cote}_gain"])
-                   - sr.malus_cible(cote, float(ln.get(f"{cote}_cible_touche3", np.nan)), float(ln["haut"]), float(ln["bas"])))
+                   - sr.malus_cible(cote, float(ln.get(f"{cote}_cible_touche3", np.nan)), float(ln.get(f"{cote}_range_haut", ln["haut"])),
+                                    float(ln.get(f"{cote}_range_bas", ln["bas"]))))
         if not note >= sr.NOTE_MIN_ESSAI:
             rejet("note sous 4/5")
             continue
@@ -202,7 +203,8 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = 
             rejet("stop à plus de 15 %")
             continue
         entree = max(bos, o[k0]) if long else min(bos, o[k0])
-        c3, haut_r, bas_r = (float(ln.get(x, np.nan)) for x in (f"{cote}_cible_touche3", "haut", "bas"))
+        c3, haut_r, bas_r = (float(ln.get(x, ln.get(y, np.nan))) for x, y in ((f"{cote}_cible_touche3", ""),
+                             (f"{cote}_range_haut", "haut"), (f"{cote}_range_bas", "bas")))
         t = {"actif": ln["actif"], "classe": ln["classe"], "ut": ut, "cote": cote, "range": sr._range_txt(ln),
              "bos": bos, "bos_ut": ln[f"{cote}_bos_ut"], "casse": casse.date().isoformat(), "p2": p2, "p3": p3,
              "cible": cible, "entree": entree, "note": note,
@@ -247,8 +249,9 @@ REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
           "avant-3012": {"plus_bas": False, "zone_vue": False},
           "plus-bas": {"plus_bas": True, "zone_vue": False}, "zone-vue": {"plus_bas": False, "zone_vue": True},
           "plus-bas-zone-vue": {"plus_bas": True, "zone_vue": True},
-          "tout-vue": {"plus_bas": True, "zone_vue": True, "liquidite_vue": True}}
-TITRES = {"non": "", "avant-3012": " — zone et liquidité d'avant le 30/12/2026", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 0,5",
+          "tout-vue": {"plus_bas": True, "zone_vue": True, "liquidite_vue": True},
+          "range-devie": {"devie": True}}          # niveaux mesurés sur le range dévié (WYNN, 30/12/2026)
+TITRES = {"non": "", "range-devie": " — niveaux mesurés sur le range dévié", "avant-3012": " — zone et liquidité d'avant le 30/12/2026", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 0,5",
           "retour": " — règle des 2 bougies pour le retour au 0,5",
           "plus-bas": " — zone et liquidité au point le plus bas de la 2e touche",
           "zone-vue": " — zone cherchée depuis la vue du range",
@@ -523,7 +526,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
     p.add_argument("--regles", "--deux-bougies", dest="deux_bougies", nargs="*", choices=list(REGLES), default=None,
-                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue ; "
+                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie ; "
                         "--deux-bougies seul : « les-deux » ; plusieurs : un dossier par règle dans --sortie")
     p.add_argument("--annees", type=float, default=ANNEES,
                    help="années d'historique ; plus de 2 : backtest long, depuis 2016 au plus (voir l'en-tête)")
