@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       deux_bougies:
-        description: "Essai rr : règle(s) séparées par des espaces (non, retour, touche3, les-deux, liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue) ; vide : règle actuelle"
+        description: "Essai rr : règle(s) séparées par des espaces (non, retour, touche3, les-deux, liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m) ; vide : règle actuelle"
         type: string
         default: ""
       annees:
@@ -47,6 +47,11 @@ on:
 
 permissions:
   contents: read
+
+# Backtests rr : un seul passage à la fois (débit Alpaca partagé), le suivant attend
+concurrency:
+  group: ${{ inputs.essai == 'rr' && 'backtest-rr' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   comparer:
@@ -94,6 +99,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
         tranche: ${{ fromJSON(format('[{0}]', inputs.tranches || '1,2,3,4')) }}
     env:
@@ -126,7 +132,7 @@ jobs:
           if [ -n "$REGLES" ]; then REGLE="--deux-bougies $REGLES"; fi
           # 4 passages : une requête toutes les 1,3 s chacun ; 8 passages : toutes les 2,6 s (même débit total)
           # (compté sur les passages lancés : « 1,…,8 » sur un découpage de 16 = la moitié de l'univers)
-          CADENCE=$(python -c "import os; print(round(1.3 * max(4, len(os.environ['TRANCHES'].split(','))) / 4, 2))")
+          CADENCE=$(python -c "import os; print(round(1.3 * max(4, min(8, len(os.environ['TRANCHES'].split(',')))) / 4, 2))")
           if [ -n "$SYMBOLES" ]; then
             python backtest_rr.py --sortie ../outputs/rr --minutes 320 --annees "$ANNEES" --symboles "$SYMBOLES" $REGLE
           else

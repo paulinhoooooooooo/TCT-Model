@@ -109,13 +109,13 @@ _REGLE_FIL = threading.local()
 def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
                   liquidite: Optional[float] = None, plus_bas: Optional[bool] = None,
                   zone_vue: Optional[bool] = None, liquidite_vue: Optional[bool] = None,
-                  devie: Optional[bool] = None) -> None:
+                  devie: Optional[bool] = None, bos_depuis: Optional[str] = None) -> None:
     """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
     3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE), zone et liquidité prises au point le
     plus bas de la 2e touche (PLUS_BAS_2E_TOUCHE), cherchées depuis la vue du range (*_DEPUIS_LA_VUE)."""
     _REGLE_FIL.retour, _REGLE_FIL.touche3, _REGLE_FIL.liquidite = retour, touche3, liquidite
     _REGLE_FIL.plus_bas, _REGLE_FIL.zone_vue, _REGLE_FIL.liquidite_vue = plus_bas, zone_vue, liquidite_vue
-    _REGLE_FIL.devie = devie
+    _REGLE_FIL.devie, _REGLE_FIL.bos_depuis = devie, bos_depuis
 
 
 def regle_des_niveaux() -> tuple[bool, bool, bool]:
@@ -132,8 +132,15 @@ def niveaux_du_range_devie() -> bool:
     return NIVEAUX_RANGE_DEVIE if v is None else v
 
 
+def cascade_du_bos(ut: str) -> list:
+    """Unités de temps où le BOS est cherché, de la plus grande à la plus petite (BOS_DEPUIS, ou règle du fil)."""
+    c = CASCADES_BOS.get(ut, CASCADES_BOS["D"])
+    v = getattr(_REGLE_FIL, "bos_depuis", None) or BOS_DEPUIS
+    return c[c.index(v):] if v in c else c
+
+
 def limite_liquidite() -> float:
-    """Jusqu'où la liquidité (et le BOS) de la 3e touche peut aller, depuis l'extrême : 0,25 = le quart du range
+    """Jusqu'où la liquidité de la 3e touche peut aller, depuis l'extrême : 0,25 = le quart du range
     côté touche ; celle du fil, sinon celle du module."""
     v = getattr(_REGLE_FIL, "liquidite", None)
     return LIMITE_LIQUIDITE if v is None else v
@@ -156,6 +163,8 @@ MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture
 # (1h, 4h) que collé au 3e point en 5 min, il réussit plus souvent (43 % au lieu de 31 %). Liquidité entre 0,25 et
 # 0,5 : un point de note en moins (scanner_ranges.malus_cible). La zone d'offre / de demande reste dans le quart.
 LIMITE_LIQUIDITE = 0.5
+LIMITE_BOS = 0.5         # le BOS peut aller jusqu'au 0,5, même quand un essai limite la liquidité au 0,25
+BOS_DEPUIS = None        # essai du 30/12/2026 (WYNN) : « 15m » = BOS cherché à partir du 15 min ; None : de la plus grande vue
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
 TOUCHES_ALERTE = 2       # alerte à la 2e touche suivie d'un retour au milieu
 BAISSE_FORTE = 0.20      # alerte « après forte baisse » : baisse d'au moins 20 % en structure baissière (30 % jusqu'au 09/12/2026)

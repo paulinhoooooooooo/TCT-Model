@@ -683,7 +683,7 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
     touche), cherché de l'unité de la vue vers le 5 min ; cassé dès qu'une mèche le dépasse : dans l'unité du
     BOS jusqu'à la fin de la bougie c, puis sur les bougies D suivantes (18/12/2026). Le BOS doit être sous
     `limite` (0,5 du range depuis le 21/12/2026, 0,25 avant ; au-dessus pour une distribution)."""
-    cascade = mr.CASCADES_BOS.get(ut, mr.CASCADES_BOS["D"])
+    cascade = mr.cascade_du_bos(ut)
     bos = mr.niveau_bos(actif.barres, cascade, cote, df.at[b2, "start"], df.at[b2, "end"], df.at[c, "start"],
                         df.at[c, "end"], cible, limite=limite)
     if bos is None or bos.casse is not None:
@@ -798,7 +798,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         bos, cible3, jour3 = None, np.nan, None
         if a_l_heure:
             cible3 = seuil.prix(cote, rb if cote == "bas" else rh, milieu)
-            quart = mr.niveau_cote(rh, rb, cote, mr.limite_liquidite())   # 0,25 côté touche
+            quart = mr.niveau_cote(rh, rb, cote, mr.LIMITE_BOS)
             bos = bos_de_la_3e_touche(actif, ut, df, cote, cible3, b2, c, quart)
             if bos is not None and bos.casse is not None:
                 jb = int(np.searchsorted(df["start"].values, np.datetime64(bos.casse.tz_convert("UTC").tz_localize(None)),
