@@ -257,8 +257,12 @@ REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
           "vue-partout": {"devie": True, "liquidite_vue": True, "bos_vue": True},
           "vue-partout-liq-1h": {"devie": True, "liquidite_vue": True, "bos_vue": True, "liquidite_ut_min": "1h"},
           "vue-partout-0.25": {"devie": True, "liquidite_vue": True, "bos_vue": True, "liquidite": 0.25},
-          "vue-partout-liq-1h-zone-0.5": {"devie": True, "liquidite_vue": True, "bos_vue": True,
-                                          "liquidite_ut_min": "1h", "zone_limite": 0.5}}   # niveaux mesurés sur le range dévié (WYNN, 30/12/2026)
+          # méthode de l'utilisateur (JBL, 30/12/2026) : tout depuis la vue du range, liquidité en 1h au minimum, zone jusqu'au 0,5
+          "methode": {"devie": True, "liquidite_vue": True, "bos_vue": True, "liquidite_ut_min": "1h", "zone_limite": 0.5},
+          "methode-plate": {"devie": True, "liquidite_vue": True, "bos_vue": True, "liquidite_ut_min": "1h",
+                            "zone_limite": 0.5, "bougie_plate": 0.02},
+          "methode-liq-0.25": {"devie": True, "liquidite_vue": True, "bos_vue": True, "liquidite_ut_min": "1h",
+                               "zone_limite": 0.5, "liquidite": 0.25}}   # niveaux mesurés sur le range dévié (WYNN, 30/12/2026)
 TITRES = {"non": "", "range-devie": " — niveaux mesurés sur le range dévié",
           "range-devie-0.25": " — niveaux mesurés sur le range dévié, liquidité jusqu'au 0,25",
           "range-devie-bos-15m": " — niveaux mesurés sur le range dévié, BOS cherché à partir du 15 min",
@@ -267,7 +271,9 @@ TITRES = {"non": "", "range-devie": " — niveaux mesurés sur le range dévié"
           "vue-partout": " — range dévié ; zone, liquidité et BOS cherchés depuis la vue du range",
           "vue-partout-liq-1h": " — range dévié ; tout depuis la vue du range, liquidité en 1h au minimum",
           "vue-partout-0.25": " — range dévié ; tout depuis la vue du range, liquidité jusqu'au 0,25",
-          "vue-partout-liq-1h-zone-0.5": " — range dévié ; tout depuis la vue du range, liquidité en 1h au minimum, zone jusqu'au 0,5",
+          "methode": " — tout depuis la vue du range, liquidité en 1h au minimum, zone jusqu'au 0,5",
+          "methode-plate": " — la même, bougies presque plates (moins de 0,02 %) pas comptées contre le modèle",
+          "methode-liq-0.25": " — la même, liquidité seulement jusqu'au 0,25",
           "avant-3012": " — zone et liquidité d'avant le 30/12/2026", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 0,5",
           "retour": " — règle des 2 bougies pour le retour au 0,5",
           "plus-bas": " — zone et liquidité au point le plus bas de la 2e touche",
@@ -543,7 +549,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
     p.add_argument("--regles", "--deux-bougies", dest="deux_bougies", nargs="*", choices=list(REGLES), default=None,
-                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m, range-devie-liq-1h, liq-1h-bos-15m, vue-partout, vue-partout-liq-1h, vue-partout-0.25, vue-partout-liq-1h-zone-0.5 ; "
+                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m, range-devie-liq-1h, liq-1h-bos-15m, vue-partout, vue-partout-liq-1h, vue-partout-0.25, methode, methode-plate, methode-liq-0.25 ; "
                         "--deux-bougies seul : « les-deux » ; plusieurs : un dossier par règle dans --sortie")
     p.add_argument("--annees", type=float, default=ANNEES,
                    help="années d'historique ; plus de 2 : backtest long, depuis 2016 au plus (voir l'en-tête)")

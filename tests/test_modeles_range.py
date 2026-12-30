@@ -643,3 +643,20 @@ def test_liquidite_premier_creux_apres_le_plus_bas_keys():
     liq = mr.niveau_liquidite(source, mr.CASCADES["3D"], "bas", vue["start"][j], vue["end"][j], d["end"].iloc[-1],
                               316.45, 316.45)
     assert (liq.ut, liq.prix) == ("D", 279.58)
+
+
+def test_bougie_presque_plate():
+    """JBL, 1h, 30/11/2026 : 246,82 → 245,535 → 245,52 (− 0,006 %) → 244,335. Deux bougies rouges de suite, sauf si la
+    bougie presque plate ne compte pas (essai du 30/12/2026)."""
+    import zigzag as zz
+    h = [247.904, 246.38, 247.09, 247.11, 246.11, 246.2, 246.44, 252.86, 254.55]
+    b = [239.92, 243.435, 244.298, 245.15, 244.91, 244.31, 244.32, 248.47, 249.86]
+    c = [243.76, 245.05, 246.82, 245.535, 245.52, 244.335, 245.88, 250.055, 254.17]
+    assert (244.31, "bas") in [(p.prix, p.type) for p in zz.zigzag(h, b, c)]
+    assert 244.31 not in [p.prix for p in zz.zigzag(h, b, c, plat=0.02)]
+    assert mr._plat("bas") == {}
+    mr.regle_par_fil(bougie_plate=0.02)
+    try:
+        assert mr._plat("bas") == {"plat": 0.02, "couleur_plat": 1} and mr._plat("haut")["couleur_plat"] == -1
+    finally:
+        mr.regle_par_fil()

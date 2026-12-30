@@ -111,14 +111,14 @@ def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
                   zone_vue: Optional[bool] = None, liquidite_vue: Optional[bool] = None,
                   devie: Optional[bool] = None, bos_depuis: Optional[str] = None,
                   liquidite_ut_min: Optional[str] = None, bos_vue: Optional[bool] = None,
-                  zone_limite: Optional[float] = None) -> None:
+                  zone_limite: Optional[float] = None, bougie_plate: Optional[float] = None) -> None:
     """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
     3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE), zone et liquidité prises au point le
     plus bas de la 2e touche (PLUS_BAS_2E_TOUCHE), cherchées depuis la vue du range (*_DEPUIS_LA_VUE)."""
     _REGLE_FIL.retour, _REGLE_FIL.touche3, _REGLE_FIL.liquidite = retour, touche3, liquidite
     _REGLE_FIL.plus_bas, _REGLE_FIL.zone_vue, _REGLE_FIL.liquidite_vue = plus_bas, zone_vue, liquidite_vue
     _REGLE_FIL.devie, _REGLE_FIL.bos_depuis, _REGLE_FIL.liquidite_ut_min = devie, bos_depuis, liquidite_ut_min
-    _REGLE_FIL.bos_vue, _REGLE_FIL.zone_limite = bos_vue, zone_limite
+    _REGLE_FIL.bos_vue, _REGLE_FIL.zone_limite, _REGLE_FIL.bougie_plate = bos_vue, zone_limite, bougie_plate
 
 
 def regle_des_niveaux() -> tuple[bool, bool, bool]:
@@ -158,6 +158,14 @@ def limite_liquidite() -> float:
     return LIMITE_LIQUIDITE if v is None else v
 
 
+def _plat(cote: str) -> dict:
+    """Bougies presque plates (BOUGIE_PLATE, ou règle du fil) dans la recherche de la liquidité et du BOS : vertes pour
+    une accumulation, rouges pour une distribution. Le Zig Zag des ranges ne change pas."""
+    v = getattr(_REGLE_FIL, "bougie_plate", None)
+    v = BOUGIE_PLATE if v is None else v
+    return {"plat": v, "couleur_plat": 1 if cote == "bas" else -1} if v else {}
+
+
 def limite_zone() -> float:
     """Jusqu'où la zone de la 3e touche peut aller, depuis l'extrême (LIMITE_ZONE, ou règle du fil)."""
     v = getattr(_REGLE_FIL, "zone_limite", None)
@@ -184,6 +192,7 @@ LIMITE_LIQUIDITE = 0.5
 LIMITE_BOS = 0.5         # le BOS peut aller jusqu'au 0,5, même quand un essai limite la liquidité au 0,25
 BOS_DEPUIS_LA_VUE = False   # essai du 30/12/2026 (JBL) : BOS cherché à partir de la vue du range (2D, puis D, 4h…)
 LIQUIDITE_UT_MIN = None  # essai du 30/12/2026 : « 1h » = pas de liquidité cherchée sous le 1h ; None : jusqu'au 5 min
+BOUGIE_PLATE = 0.0       # essai du 30/12/2026 (JBL) : 0.02 = sous 0,02 % de mouvement, une bougie ne compte pas contre le modèle
 BOS_DEPUIS = None        # essai du 30/12/2026 (WYNN) : « 15m » = BOS cherché à partir du 15 min ; None : de la plus grande vue
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
 TOUCHES_ALERTE = 2       # alerte à la 2e touche suivie d'un retour au milieu
@@ -950,7 +959,7 @@ def niveau_liquidite(barres: SourceBarres, cascade: list[str], cote: str, debut:
             e += 1
         e = min(e, len(df) - 1)
         d = max(0, k - contexte)
-        piv = zigzag(hi[d:e + 1], lo[d:e + 1], cl[d:e + 1], df["open"].to_numpy(float)[d:e + 1])
+        piv = zigzag(hi[d:e + 1], lo[d:e + 1], cl[d:e + 1], df["open"].to_numpy(float)[d:e + 1], **_plat(cote))
         apres = [p for p in piv if p.barre + d > k]
         oppose = "bas" if cote == "haut" else "haut"
         vu_oppose = False
@@ -1030,7 +1039,7 @@ def chercher_bos(fenetres: Fenetres, cascade: list[str], cote: str, debut2: pd.T
         if kp is None or kp <= k2:
             continue
         d = max(0, k2 - contexte)
-        piv = zigzag(hi[d:kp + 1], lo[d:kp + 1], cl[d:kp + 1], op[d:kp + 1])
+        piv = zigzag(hi[d:kp + 1], lo[d:kp + 1], cl[d:kp + 1], op[d:kp + 1], **_plat(cote))
         b = bos_dans_la_jambe(piv, d, k2, kp, cote, limite)
         if b is not None:
             return ut, df, kp, b.barre + d, b.prix

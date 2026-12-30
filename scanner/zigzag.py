@@ -64,10 +64,11 @@ def couleur_bougie(cloture_prec: float, cloture: float) -> int:
 def zigzag(high: Sequence[float], low: Sequence[float], close: Sequence[float],
            open_: Optional[Sequence[float]] = None, nb_bougies: int = 2, sur_meches: bool = True,
            ignorer_interieures: bool = True, corps_min: float = 0.0, ignorer_doji: bool = False,
-           derniere_bougie: bool = False) -> list[Pivot]:
+           derniere_bougie: bool = False, plat: float = 0.0, couleur_plat: int = 1) -> list[Pivot]:
     """Pivots du Zig Zag « 2 bougies », dans l'ordre (le premier est le point de départ du tracé).
 
-    `open_` n'est nécessaire que pour `sur_meches=False` (pivots sur les corps)."""
+    `open_` n'est nécessaire que pour `sur_meches=False` (pivots sur les corps). `plat` (essai du 30/12/2026) : une
+    bougie qui bouge de moins de `plat` % prend la couleur `couleur_plat` ; 0 = règle de l'indicateur."""
     high = np.asarray(high, dtype=float)
     low = np.asarray(low, dtype=float)
     close = np.asarray(close, dtype=float)
@@ -96,6 +97,8 @@ def zigzag(high: Sequence[float], low: Sequence[float], close: Sequence[float],
 
     for i in range(n):
         couleur = couleur_bougie(close[i - 1] if i > 0 else np.nan, close[i])
+        if plat and i > 0 and abs(close[i] / close[i - 1] - 1) * 100 < plat:
+            couleur = couleur_plat
 
         meme_couleur = couleur != 0 and couleur == mere_couleur
         dans_mere = mere_haut is not None and high[i] <= mere_haut and low[i] >= mere_bas
