@@ -110,14 +110,15 @@ def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
                   liquidite: Optional[float] = None, plus_bas: Optional[bool] = None,
                   zone_vue: Optional[bool] = None, liquidite_vue: Optional[bool] = None,
                   devie: Optional[bool] = None, bos_depuis: Optional[str] = None,
-                  liquidite_ut_min: Optional[str] = None, liquidite_montante: Optional[bool] = None) -> None:
+                  liquidite_ut_min: Optional[str] = None, bos_vue: Optional[bool] = None,
+                  zone_limite: Optional[float] = None) -> None:
     """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
     3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE), zone et liquidité prises au point le
     plus bas de la 2e touche (PLUS_BAS_2E_TOUCHE), cherchées depuis la vue du range (*_DEPUIS_LA_VUE)."""
     _REGLE_FIL.retour, _REGLE_FIL.touche3, _REGLE_FIL.liquidite = retour, touche3, liquidite
     _REGLE_FIL.plus_bas, _REGLE_FIL.zone_vue, _REGLE_FIL.liquidite_vue = plus_bas, zone_vue, liquidite_vue
     _REGLE_FIL.devie, _REGLE_FIL.bos_depuis, _REGLE_FIL.liquidite_ut_min = devie, bos_depuis, liquidite_ut_min
-    _REGLE_FIL.liquidite_montante = liquidite_montante
+    _REGLE_FIL.bos_vue, _REGLE_FIL.zone_limite = bos_vue, zone_limite
 
 
 def regle_des_niveaux() -> tuple[bool, bool, bool]:
@@ -135,16 +136,17 @@ def niveaux_du_range_devie() -> bool:
 
 
 def cascade_de_la_liquidite(cascade: list) -> list:
-    """La cascade arrêtée à LIQUIDITE_UT_MIN (ou à la règle du fil), de bas en haut si LIQUIDITE_MONTANTE."""
+    """La cascade arrêtée à LIQUIDITE_UT_MIN (ou à la règle du fil)."""
     v = getattr(_REGLE_FIL, "liquidite_ut_min", None) or LIQUIDITE_UT_MIN
-    c = cascade[:cascade.index(v) + 1] if v in cascade else cascade
-    m = getattr(_REGLE_FIL, "liquidite_montante", None)
-    return c[::-1] if (LIQUIDITE_MONTANTE if m is None else m) else c
+    return cascade[:cascade.index(v) + 1] if v in cascade else cascade
 
 
 def cascade_du_bos(ut: str) -> list:
-    """Unités de temps où le BOS est cherché, de la plus grande à la plus petite (BOS_DEPUIS, ou règle du fil)."""
-    c = CASCADES_BOS.get(ut, CASCADES_BOS["D"])
+    """Unités de temps où le BOS est cherché, de la plus grande à la plus petite (BOS_DEPUIS, BOS_DEPUIS_LA_VUE, ou
+    règle du fil)."""
+    m = getattr(_REGLE_FIL, "bos_vue", None)
+    vues = CASCADES_BOS_VUE if (BOS_DEPUIS_LA_VUE if m is None else m) else CASCADES_BOS
+    c = vues.get(ut, CASCADES_BOS["D"])
     v = getattr(_REGLE_FIL, "bos_depuis", None) or BOS_DEPUIS
     return c[c.index(v):] if v in c else c
 
@@ -154,6 +156,12 @@ def limite_liquidite() -> float:
     côté touche ; celle du fil, sinon celle du module."""
     v = getattr(_REGLE_FIL, "liquidite", None)
     return LIMITE_LIQUIDITE if v is None else v
+
+
+def limite_zone() -> float:
+    """Jusqu'où la zone de la 3e touche peut aller, depuis l'extrême (LIMITE_ZONE, ou règle du fil)."""
+    v = getattr(_REGLE_FIL, "zone_limite", None)
+    return LIMITE_ZONE if v is None else v
 
 
 def niveau_cote(haut: float, bas: float, cote: str, fraction: float) -> float:
@@ -174,7 +182,7 @@ MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture
 # 0,5 : un point de note en moins (scanner_ranges.malus_cible). La zone d'offre / de demande reste dans le quart.
 LIMITE_LIQUIDITE = 0.5
 LIMITE_BOS = 0.5         # le BOS peut aller jusqu'au 0,5, même quand un essai limite la liquidité au 0,25
-LIQUIDITE_MONTANTE = False  # essai du 30/12/2026 : liquidité cherchée de la plus petite unité permise à la plus grande
+BOS_DEPUIS_LA_VUE = False   # essai du 30/12/2026 (JBL) : BOS cherché à partir de la vue du range (2D, puis D, 4h…)
 LIQUIDITE_UT_MIN = None  # essai du 30/12/2026 : « 1h » = pas de liquidité cherchée sous le 1h ; None : jusqu'au 5 min
 BOS_DEPUIS = None        # essai du 30/12/2026 (WYNN) : « 15m » = BOS cherché à partir du 15 min ; None : de la plus grande vue
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
@@ -204,9 +212,11 @@ NON_ALIGNEES = ("5D", "3D", "2D")   # ces bougies peuvent commencer avant la bou
 # BOS de la 3e touche (19/12/2026) : on passe aussi par le 3h et le 2h (après le 4h, avant le 1h), et par le
 # 45 min (après le 1h, avant le 30 min)
 _EN_PLUS_BOS = {"4h": ("3h", "2h"), "1h": ("45m",)}
-CASCADES_BOS = {ut: [u for x in c for u in (x,) + _EN_PLUS_BOS.get(x, ())] for ut, c in CASCADES.items()}
+CASCADES_BOS, CASCADES_BOS_VUE = ({ut: [u for x in c for u in (x,) + _EN_PLUS_BOS.get(x, ())] for ut, c in t.items()}
+                                  for t in (CASCADES, CASCADES_VUE))
 COTES = ("haut", "bas")
 QUART_SEUIL = 0.25    # zone et liquidité de la 3e touche : dans le quart du range côté touche
+LIMITE_ZONE = QUART_SEUIL   # essai du 30/12/2026 (JBL) : 0.5 = zone jusqu'au 0,5, comme la liquidité
 MODELE = {"haut": "distribution", "bas": "accumulation"}
 
 # barres(ut, debut, fin) -> DataFrame [start, end, open, high, low, close] (horodatages UTC),
@@ -262,7 +272,7 @@ class Seuil:
             return p >= borne if cote == "haut" else p <= borne
 
         prix = [extreme]
-        if self.zone is not None and dedans(self.zone.bas if cote == "haut" else self.zone.haut, QUART_SEUIL):
+        if self.zone is not None and dedans(self.zone.bas if cote == "haut" else self.zone.haut, limite_zone()):
             prix.append(self.zone.bas if cote == "haut" else self.zone.haut)
         if self.liquidite is not None and dedans(self.liquidite.prix, max(QUART_SEUIL, limite_liquidite())):
             prix.append(self.liquidite.prix)
@@ -1090,7 +1100,7 @@ def seuil_cote(df: pd.DataFrame, ut: str, barres: SourceBarres, cote: str, barre
     niv = niveaux(haut, bas)
     debut, fin = df.at[barre_extreme, "start"], df.at[barre_extreme, "end"]
     fin_jambe = df.at[min(barre_milieu, len(df) - 1), "end"]
-    limite = niv["0.25"] if cote == "haut" else niv["0.75"]
+    limite = niveau_cote(haut, bas, cote, limite_zone())
     zone = zone_offre_demande(barres, (CASCADES_VUE if zone_vue else CASCADES)[ut], cote, debut, fin, meche_min,
                               limite=limite)
     liq = niveau_liquidite(barres, cascade_de_la_liquidite((CASCADES_VUE if liquidite_vue else CASCADES)[ut]), cote, debut, fin, fin_jambe, niv["0.5"],

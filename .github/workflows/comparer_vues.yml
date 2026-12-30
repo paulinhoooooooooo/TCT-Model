@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       deux_bougies:
-        description: "Essai rr : règle(s) séparées par des espaces (non, retour, touche3, les-deux, liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m, range-devie-liq-1h, liq-1h-bos-15m, liq-montante-1h, liq-montante-1h-bos-15m, liq-montante-5m) ; vide : règle actuelle"
+        description: "Essai rr : règle(s) séparées par des espaces (non, retour, touche3, les-deux, liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m, range-devie-liq-1h, liq-1h-bos-15m, vue-partout, vue-partout-liq-1h, vue-partout-0.25, vue-partout-liq-1h-zone-0.5) ; vide : règle actuelle"
         type: string
         default: ""
       annees:

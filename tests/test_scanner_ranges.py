@@ -403,6 +403,14 @@ def test_bos_recherche_dans_toute_la_cascade_au_nouveau_plus_bas():
     assert bos.extreme == pytest.approx(128.8) and bos.casse == t[7]   # t6 : mèche 133,7, pas encore ; t7 : 134,2
     assert mr.CASCADES_BOS["W"] == ["W", "D", "4h", "3h", "2h", "1h", "45m", "30m", "15m", "5m"]
     assert mr.CASCADES_BOS["5D"] == ["D", "4h", "3h", "2h", "1h", "45m", "30m", "15m", "5m"]
+    # essai du 30/12/2026 : à partir de la vue du range (BOS_DEPUIS_LA_VUE)
+    assert mr.cascade_du_bos("2D")[0] == "D"
+    mr.regle_par_fil(bos_vue=True)
+    try:
+        assert mr.cascade_du_bos("2D") == ["2D", "D", "4h", "3h", "2h", "1h", "45m", "30m", "15m", "5m"]
+        assert mr.cascade_du_bos("5D")[:5] == ["5D", "3D", "2D", "D", "4h"] and mr.cascade_du_bos("D")[0] == "D"
+    finally:
+        mr.regle_par_fil()
 
 
 def test_notification_zone_touchee_a_r_r_3_et_approche():
