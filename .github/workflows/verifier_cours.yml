@@ -14,6 +14,11 @@ on:
       ajustements:
         description: "Réglages d'ajustement Alpaca, séparés par des points-virgules"
         default: "split;split,dividend;all"
+      unite:
+        description: "D (jours demandés) ou 5m (toutes les bougies 5 min, du premier au dernier jour)"
+        type: choice
+        options: [D, 5m]
+        default: D
 
 permissions:
   contents: read
@@ -28,6 +33,7 @@ jobs:
       SYMBOLES: ${{ inputs.symboles }}
       JOURS: ${{ inputs.jours }}
       AJUSTEMENTS: ${{ inputs.ajustements }}
+      UNITE: ${{ inputs.unite }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,4 +46,4 @@ jobs:
         run: pip install -q -r requirements.txt
       - name: Cours
         working-directory: scanner
-        run: python verifier_cours.py --symboles "$SYMBOLES" --jours "$JOURS" --ajustements "$AJUSTEMENTS"
+        run: python verifier_cours.py --symboles "$SYMBOLES" --jours "$JOURS" --ajustements "$AJUSTEMENTS" --unite "$UNITE"
