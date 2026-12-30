@@ -325,7 +325,8 @@ def test_zone_et_liquidite_recalculees_sur_le_nouveau_haut():
 
     rng = mr.detecter_ranges(df, seuils=lambda r: {"haut": mr.Seuil(), "bas": mr.Seuil()},
                              mouvement_min=None, recalcul=recalcul)[-1]
-    i_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2)          # sommet du Zig Zag (2 bougies à 121,2 : la dernière)
+    # point le plus haut de la 2e touche (30/12/2026) : 2 bougies à 121,2, la 1re compte (le Zig Zag prend la dernière)
+    i_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2) - 1
     assert appels == [("haut", i_haut, len(df) - 1, pytest.approx(121.2), pytest.approx(99.8))]
     assert rng.cotes["haut"].seuil is nouveau                      # en haut du range décalé
     assert rng.cotes["bas"].seuil.liquidite is None                # le bas n'a pas bougé
@@ -625,3 +626,20 @@ def test_zone_et_liquidite_au_point_le_plus_haut_de_la_2e_touche(monkeypatch):
     ((cote, barre, haut),) = bougies(True)
     assert cote == "haut" and haut == 121.2                       # le haut du range ne bouge pas
     assert barre in (i_plus_haut - 1, i_plus_haut) and df["high"][barre] == pytest.approx(122.7)
+
+
+def test_regles_de_zone_activees_dans_le_scanner():
+    # 30/12/2026 : point le plus bas de la 2e touche et zone depuis la vue du range ; pas la liquidité depuis la vue
+    assert mr.regle_des_niveaux() == (True, True, False)
+
+
+def test_liquidite_premier_creux_apres_le_plus_bas_keys():
+    # KEYS 3D : 1er creux du Zig Zag D entre le 25/11 (255,24) et le retour au 0,5 (16/12) : 279,58 le 07/12
+    suite = [(291.82, 300.87, 291.82, 300.67), (295.95, 301.70, 286.73, 287.78), (288.50, 296.66, 285.19, 295.84),
+             (295.84, 308.00, 295.72, 303.38), (306.28, 309.50, 302.06, 302.61), (313.00, 317.25, 306.18, 314.82)]
+    series, source = _vues(KEYS + suite)
+    vue, d = series["3D"], series["D"]
+    (j,) = np.flatnonzero(vue["low"] == 255.24)
+    liq = mr.niveau_liquidite(source, mr.CASCADES["3D"], "bas", vue["start"][j], vue["end"][j], d["end"].iloc[-1],
+                              316.45, 316.45)
+    assert (liq.ut, liq.prix) == ("D", 279.58)

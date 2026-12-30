@@ -88,15 +88,15 @@ RETOUR_PAR_MECHE = True
 # regle_par_fil() les change pour un seul fil (plusieurs essais en parallèle dans le backtest).
 DEUX_BOUGIES_RETOUR = False
 DEUX_BOUGIES_TOUCHE3 = False
-# Essais du 29/12/2026 (cas KEYS 3D ; backtest seulement tant qu'ils valent False) :
+# Zone et liquidité de la 3e touche (cas KEYS 3D ; activé le 30/12/2026 après le backtest sur 10 ans : gains inchangés) :
 # PLUS_BAS_2E_TOUCHE : la zone et la liquidité de la 3e touche partent du point le plus bas (haut pour une distribution)
 #   entre la 2e touche et le retour au 0,5, même sans point du Zig Zag. Avant : le point du Zig Zag qui a décalé le
 #   range, même si le prix est descendu plus bas ensuite (KEYS : 257,93 le 05/11 au lieu de 255,24 le 25/11).
 # ZONE_DEPUIS_LA_VUE : la zone est cherchée à partir de la vue du range, puis en descendant vue par vue (3D, 2D, D,
 #   4h…). Avant : à partir du D pour un range 2D, 3D ou 5D, et W puis D pour un range W.
-# LIQUIDITE_DEPUIS_LA_VUE : pareil pour la liquidité.
-PLUS_BAS_2E_TOUCHE = False
-ZONE_DEPUIS_LA_VUE = False
+# LIQUIDITE_DEPUIS_LA_VUE : pareil pour la liquidité (essayé, pas retenu : elle se cherche toujours à partir du D).
+PLUS_BAS_2E_TOUCHE = True
+ZONE_DEPUIS_LA_VUE = True
 LIQUIDITE_DEPUIS_LA_VUE = False
 _REGLE_FIL = threading.local()
 
@@ -159,11 +159,11 @@ CASCADES = {
     "D": ["D", "4h", "1h", "30m", "15m", "5m"],
     "4h": ["4h", "1h", "30m", "15m", "5m"],
 }
-# vues de la méthode du 17/12/2026 : zones et liquidité cherchées à partir du D
+# vues de la méthode du 17/12/2026 : liquidité cherchée à partir du D (la zone aussi jusqu'au 29/12/2026)
 CASCADES.update({ut: ["D", "4h", "1h", "30m", "15m", "5m"] for ut in ("2D", "3D", "5D")})
 CASCADES["M"] = ["W", "D", "4h", "1h", "30m", "15m", "5m"]
 CASCADES["8h"] = ["8h", "4h", "1h", "30m", "15m", "5m"]          # vue 8h, cryptos (29/12/2026)
-# Essai du 29/12/2026 : à partir de la vue du range, puis vue par vue (W, 5D, 3D, 2D, D, 4h…)
+# Zone (30/12/2026) : à partir de la vue du range, puis vue par vue (W, 5D, 3D, 2D, D, 4h…)
 _DESCENTE = ["W", "5D", "3D", "2D", "D", "4h", "1h", "30m", "15m", "5m"]
 CASCADES_VUE = {ut: _DESCENTE[_DESCENTE.index(ut):] if ut in _DESCENTE else c for ut, c in CASCADES.items()}
 NON_ALIGNEES = ("5D", "3D", "2D")   # ces bougies peuvent commencer avant la bougie de la vue du dessus
@@ -602,7 +602,7 @@ def _vie(rng: RangeTCT, o, h, l, c, seuils: Optional[dict],
     if retour_meche is None:
         retour_meche = RETOUR_PAR_MECHE
     r2, t2 = regle_deux_bougies() if pivots is not None else (False, False)   # règle des 2 bougies (essai)
-    plus_bas = regle_des_niveaux()[0]                                         # essai du 29/12/2026
+    plus_bas = regle_des_niveaux()[0]                                         # 30/12/2026
     haut, bas = rng.haut0, rng.bas0
     cotes = {k: Cote(seuil=(seuils or {}).get(k)) for k in COTES}
     for k in COTES:

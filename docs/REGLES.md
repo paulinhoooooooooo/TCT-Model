@@ -500,3 +500,16 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     - Actions : le plus haut et le plus bas des bougies 4h d'une séance sont ceux de la bougie D (sinon un écart d'un
       centime compterait deux fois le même range).
     - Pas encore testé sur l'historique (le 4h avait été retiré le 02/12/2026).
+39. **Zone et liquidité au point le plus bas, zone cherchée depuis la vue du range (30/12/2026)**
+    (`modeles_range.PLUS_BAS_2E_TOUCHE`, `ZONE_DEPUIS_LA_VUE`). Complète les règles 31 et 32.
+    - **Point le plus bas** : si le prix fait un plus bas avant le retour au 0,5, même sans point du Zig Zag, c'est
+      ce point qui donne la zone de demande et la liquidité (le plus haut pour une distribution). La liquidité est
+      le 1er creux du Zig Zag entre ce point et le retour au 0,5. Avant : le point du Zig Zag qui avait décalé le
+      range. Le bas (ou le haut) du range ne change pas.
+    - **Zone depuis la vue du range** : W, 5D, 3D, 2D, D, 4h… Avant : à partir du D pour un range 2D, 3D ou 5D.
+      Bougie de n jours : celle qui contient le point le plus bas. La liquidité se cherche toujours à partir du D.
+    - Exemple KEYS 3D : zone 255,24 – 279,06 (2D, bougie des 25 et 27/11, FVG avec celle du 02/12) et liquidité
+      279,58 (D, 07/12). Avant : zone 257,93 – 260,81 (5m, 05/11) et liquidité 255,24.
+    - Backtest sur 10 ans (536 actifs, R:R ≥ 3, gain visé ≤ 50 %, stop au 3e point, 1 % de risque sur 2 000 €) :
+      32,3 % de réussite et +8,62 € par trade sur 2 424 trades, contre 32,4 % et +8,71 € sur 2 335 : pareil. S&P
+      SmallCap 600 : +5,91 € contre +5,64 €, pareil aussi.

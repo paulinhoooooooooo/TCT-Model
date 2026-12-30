@@ -243,10 +243,12 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = 
 # liquidité de la 3e touche jusqu'au 0,5 au lieu du 0,25 (21/12/2026)
 REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
           "les-deux": {"retour": True, "touche3": True}, "liquidite-0.5": {"liquidite": 0.5},
-          "plus-bas": {"plus_bas": True}, "zone-vue": {"zone_vue": True},
+          # règle d'avant le 30/12/2026, puis chaque changement seul ; « non » = les deux, comme le scanner
+          "avant-3012": {"plus_bas": False, "zone_vue": False},
+          "plus-bas": {"plus_bas": True, "zone_vue": False}, "zone-vue": {"plus_bas": False, "zone_vue": True},
           "plus-bas-zone-vue": {"plus_bas": True, "zone_vue": True},
           "tout-vue": {"plus_bas": True, "zone_vue": True, "liquidite_vue": True}}
-TITRES = {"non": "", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 0,5",
+TITRES = {"non": "", "avant-3012": " — zone et liquidité d'avant le 30/12/2026", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 0,5",
           "retour": " — règle des 2 bougies pour le retour au 0,5",
           "plus-bas": " — zone et liquidité au point le plus bas de la 2e touche",
           "zone-vue": " — zone cherchée depuis la vue du range",
