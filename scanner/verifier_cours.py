@@ -34,7 +34,9 @@ def main(argv=None) -> int:
     debut = (pd.Timestamp(min(jours)) - pd.Timedelta(days=5)).strftime("%Y-%m-%d")
     http = sr.http_du_fil()
     if args.unite == "5m":
-        fin = (pd.Timestamp(max(jours)) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        # Alpaca refuse les 15 dernières minutes : on s'arrête avant (jours passés : à la fin du dernier jour)
+        fin = min(pd.Timestamp(max(jours), tz="UTC") + pd.Timedelta(hours=23, minutes=59),
+                  pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
         brut = ap.alpaca_query(http, "bars", symboles, {"timeframe": "5Min", "start": min(jours), "end": fin,
                                                         "adjustment": sr.AJUSTEMENT})
         for s in symboles:
