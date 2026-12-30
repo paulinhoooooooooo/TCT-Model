@@ -110,13 +110,14 @@ def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
                   liquidite: Optional[float] = None, plus_bas: Optional[bool] = None,
                   zone_vue: Optional[bool] = None, liquidite_vue: Optional[bool] = None,
                   devie: Optional[bool] = None, bos_depuis: Optional[str] = None,
-                  liquidite_ut_min: Optional[str] = None) -> None:
+                  liquidite_ut_min: Optional[str] = None, liquidite_montante: Optional[bool] = None) -> None:
     """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
     3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE), zone et liquidité prises au point le
     plus bas de la 2e touche (PLUS_BAS_2E_TOUCHE), cherchées depuis la vue du range (*_DEPUIS_LA_VUE)."""
     _REGLE_FIL.retour, _REGLE_FIL.touche3, _REGLE_FIL.liquidite = retour, touche3, liquidite
     _REGLE_FIL.plus_bas, _REGLE_FIL.zone_vue, _REGLE_FIL.liquidite_vue = plus_bas, zone_vue, liquidite_vue
     _REGLE_FIL.devie, _REGLE_FIL.bos_depuis, _REGLE_FIL.liquidite_ut_min = devie, bos_depuis, liquidite_ut_min
+    _REGLE_FIL.liquidite_montante = liquidite_montante
 
 
 def regle_des_niveaux() -> tuple[bool, bool, bool]:
@@ -134,9 +135,11 @@ def niveaux_du_range_devie() -> bool:
 
 
 def cascade_de_la_liquidite(cascade: list) -> list:
-    """La cascade arrêtée à LIQUIDITE_UT_MIN (ou à la règle du fil)."""
+    """La cascade arrêtée à LIQUIDITE_UT_MIN (ou à la règle du fil), de bas en haut si LIQUIDITE_MONTANTE."""
     v = getattr(_REGLE_FIL, "liquidite_ut_min", None) or LIQUIDITE_UT_MIN
-    return cascade[:cascade.index(v) + 1] if v in cascade else cascade
+    c = cascade[:cascade.index(v) + 1] if v in cascade else cascade
+    m = getattr(_REGLE_FIL, "liquidite_montante", None)
+    return c[::-1] if (LIQUIDITE_MONTANTE if m is None else m) else c
 
 
 def cascade_du_bos(ut: str) -> list:
@@ -171,6 +174,7 @@ MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture
 # 0,5 : un point de note en moins (scanner_ranges.malus_cible). La zone d'offre / de demande reste dans le quart.
 LIMITE_LIQUIDITE = 0.5
 LIMITE_BOS = 0.5         # le BOS peut aller jusqu'au 0,5, même quand un essai limite la liquidité au 0,25
+LIQUIDITE_MONTANTE = False  # essai du 30/12/2026 : liquidité cherchée de la plus petite unité permise à la plus grande
 LIQUIDITE_UT_MIN = None  # essai du 30/12/2026 : « 1h » = pas de liquidité cherchée sous le 1h ; None : jusqu'au 5 min
 BOS_DEPUIS = None        # essai du 30/12/2026 (WYNN) : « 15m » = BOS cherché à partir du 15 min ; None : de la plus grande vue
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
