@@ -325,7 +325,8 @@ def test_zone_et_liquidite_recalculees_sur_le_nouveau_haut():
 
     rng = mr.detecter_ranges(df, seuils=lambda r: {"haut": mr.Seuil(), "bas": mr.Seuil()},
                              mouvement_min=None, recalcul=recalcul)[-1]
-    i_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2)          # sommet du Zig Zag (2 bougies à 121,2 : la dernière)
+    # point le plus haut de la 2e touche (30/12/2026) : 2 bougies à 121,2, la 1re compte (le Zig Zag prend la dernière)
+    i_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2) - 1
     assert appels == [("haut", i_haut, len(df) - 1, pytest.approx(121.2), pytest.approx(99.8))]
     assert rng.cotes["haut"].seuil is nouveau                      # en haut du range décalé
     assert rng.cotes["bas"].seuil.liquidite is None                # le bas n'a pas bougé
@@ -549,3 +550,96 @@ def test_liquidite_de_la_3e_touche_jusqu_au_0_5():
     finally:
         mr.regle_par_fil()
     assert mr.limite_liquidite() == 0.5
+
+
+def _vues(prix, debut="2026-01-02"):
+    """Bougies D (actions) à partir de (open, high, low, close), leurs vues 2D, 3D, 5D, et barres(ut, debut, fin)."""
+    import methode_simple as ms
+    st = pd.bdate_range(debut, periods=len(prix), tz="America/New_York") + pd.Timedelta(hours=9.5)
+    o, h, l, c = zip(*prix)
+    d = pd.DataFrame({"start": st.tz_convert("UTC"), "end": (st + pd.Timedelta(hours=6.5)).tz_convert("UTC"),
+                      "open": o, "high": h, "low": l, "close": c})
+    series = {"D": d, **{f"{n}D": ms.bougies_n_jours(d, n, False) for n in (2, 3, 5)}}
+
+    def source(ut, debut, fin):
+        if ut not in series:
+            return None
+        x = series[ut]
+        return x[(x["start"] >= debut) & (x["start"] < fin)].reset_index(drop=True)
+    return series, source
+
+
+# KEYS du 18/11 au 08/12/2026 ; 5 séances avant : les bougies 2D et 3D tombent comme sur le graphique
+KEYS = [(300, 301, 299, 300)] * 5 + [
+    (289.67, 290.06, 281.74, 286.30), (293.34, 298.96, 281.07, 281.42), (281.86, 285.55, 260.41, 261.51),
+    (284.06, 293.36, 284.06, 289.63), (280.59, 283.48, 268.92, 272.22), (259.00, 269.75, 255.24, 267.69),
+    (275.00, 279.06, 272.23, 278.74), (285.00, 290.54, 282.04, 287.30), (293.22, 300.73, 289.99, 300.29),
+    (296.00, 301.47, 295.87, 298.87), (305.00, 310.67, 302.91, 303.03), (294.39, 296.74, 287.14, 291.74),
+    (281.55, 291.09, 279.58, 290.51), (290.81, 295.43, 287.81, 295.17)]
+
+
+def test_zone_cherchee_depuis_la_vue_du_range():
+    # KEYS 3D (29/12/2026) : pas de FVG en 3D, FVG en 2D (bougie des 25 et 27/11) ; avant : la bougie D du 25/11
+    series, source = _vues(KEYS)
+    vue = series["3D"]
+    (j,) = np.flatnonzero(vue["low"] == 255.24)
+    args = ("bas", vue["start"][j], vue["end"][j])
+    z = mr.zone_offre_demande(source, mr.CASCADES["3D"], *args, limite=287.19)
+    assert (z.ut, z.bas, z.haut) == ("D", 255.24, 269.75)
+    z = mr.zone_offre_demande(source, mr.CASCADES_VUE["3D"], *args, limite=287.19)
+    assert (z.ut, z.bas, z.haut) == ("2D", 255.24, 279.06)
+    # zone 2D au-dessus du 0,25 du range : on descend en D
+    z = mr.zone_offre_demande(source, mr.CASCADES_VUE["3D"], *args, limite=275.0)
+    assert (z.ut, z.haut) == ("D", 269.75)
+    assert mr.CASCADES_VUE["5D"][:4] == ["5D", "3D", "2D", "D"] and mr.CASCADES_VUE["W"][:3] == ["W", "5D", "3D"]
+    assert mr.CASCADES_VUE["D"] == mr.CASCADES["D"]
+
+
+def test_bougie_2d_qui_commence_avant_la_vue_du_dessus():
+    # le plus bas est le 1er jour de la 2e bougie 3D ; la bougie 2D qui le contient a commencé la veille
+    series, source = _vues([(110, 111, 109, 110)] * 3 + [(100, 101, 90, 100), (104, 105, 103, 104)]
+                           + [(112, 113, 111, 112)] * 4)
+    vue, deux, d = series["3D"].iloc[1], series["2D"], series["D"]
+    assert vue["low"] == 90 and vue["start"] == d["start"][3] and deux["start"][1] == d["start"][2]
+    assert mr._bougie_du_point(source, deux, vue["start"], vue["end"], "bas") == 1
+
+
+def test_zone_et_liquidite_au_point_le_plus_haut_de_la_2e_touche(monkeypatch):
+    # 2e touche à 121,2 : point du Zig Zag, le range se décale ; puis 122,7 sans Zig Zag avant le retour au 0,5
+    suite = [119, 117, 115, 118, 121.5, 122.5, 109]
+    df = barres(BAISSE + HAUSSE + REPLI + TOUCHE2 + suite)
+    i_zigzag, i_plus_haut = len(BAISSE + HAUSSE + REPLI + TOUCHE2), len(df) - 1
+    assert df["high"].iloc[-2:].max() == pytest.approx(122.7)
+
+    def bougies(plus_bas):
+        appels = []
+
+        def recalcul(cote, barre_extreme, barre_milieu, haut, bas):
+            appels.append((cote, barre_extreme, round(haut, 2)))
+            return mr.Seuil()
+        monkeypatch.setattr(mr, "PLUS_BAS_2E_TOUCHE", plus_bas)
+        rng = mr.detecter_ranges(df, seuils=lambda r: {"haut": mr.Seuil(), "bas": mr.Seuil()}, mouvement_min=None,
+                                 recalcul=recalcul)[0]
+        assert rng.cotes["haut"].alerte == len(df) - 1
+        return appels
+    assert bougies(False) == [("haut", i_zigzag, 121.2)]
+    ((cote, barre, haut),) = bougies(True)
+    assert cote == "haut" and haut == 121.2                       # le haut du range ne bouge pas
+    assert barre in (i_plus_haut - 1, i_plus_haut) and df["high"][barre] == pytest.approx(122.7)
+
+
+def test_regles_de_zone_activees_dans_le_scanner():
+    # 30/12/2026 : point le plus bas de la 2e touche et zone depuis la vue du range ; pas la liquidité depuis la vue
+    assert mr.regle_des_niveaux() == (True, True, False)
+
+
+def test_liquidite_premier_creux_apres_le_plus_bas_keys():
+    # KEYS 3D : 1er creux du Zig Zag D entre le 25/11 (255,24) et le retour au 0,5 (16/12) : 279,58 le 07/12
+    suite = [(291.82, 300.87, 291.82, 300.67), (295.95, 301.70, 286.73, 287.78), (288.50, 296.66, 285.19, 295.84),
+             (295.84, 308.00, 295.72, 303.38), (306.28, 309.50, 302.06, 302.61), (313.00, 317.25, 306.18, 314.82)]
+    series, source = _vues(KEYS + suite)
+    vue, d = series["3D"], series["D"]
+    (j,) = np.flatnonzero(vue["low"] == 255.24)
+    liq = mr.niveau_liquidite(source, mr.CASCADES["3D"], "bas", vue["start"][j], vue["end"][j], d["end"].iloc[-1],
+                              316.45, 316.45)
+    assert (liq.ut, liq.prix) == ("D", 279.58)

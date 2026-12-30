@@ -403,7 +403,7 @@ class Actif:
             par_jour = 24 * 60 / MINUTES[ut] if self.crypto else (FERMETURE - OUVERTURE) / MINUTES[ut]
             if (fin - debut).total_seconds() / 86400 * par_jour > MAX_BOUGIES_FENETRE:
                 return pd.DataFrame(columns=["start", "end", "open", "high", "low", "close"])
-        if ut in ("W", "D", "8h"):
+        if ut in ("W", "D", "8h") or ut in ms.JOURS_VUE:
             df = self.serie(ut)
         elif ut == "4h" and not self.h4.empty and self.h4["start"].iloc[0] <= debut:
             df = self.serie("4h")
@@ -835,6 +835,8 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_zone_bas"] = z.bas if z else np.nan
         ligne[f"{cote}_zone_haut"] = z.haut if z else np.nan
         ligne[f"{cote}_zone_ut"] = z.ut if z else ""
+        ligne[f"{cote}_zone_ts"] = z.debut if z else None        # « _ts » : pas écrit dans ranges.csv
+        ligne[f"{cote}_touche3_ts"] = df.at[c, "start"] if c is not None else None   # bougie de la prise de la cible
         ligne[f"{cote}_liquidite"] = lq.prix if lq else np.nan
         ligne[f"{cote}_liquidite_ut"] = lq.ut if lq else ""
     return ligne
