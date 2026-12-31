@@ -251,6 +251,8 @@ REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
           "plus-bas": {"plus_bas": True, "zone_vue": False}, "zone-vue": {"plus_bas": False, "zone_vue": True},
           "plus-bas-zone-vue": {"plus_bas": True, "zone_vue": True},
           "tout-vue": {"plus_bas": True, "zone_vue": True, "liquidite_vue": True},
+          # règles actuelles du scanner, mais liquidité de la 3e touche jusqu'au 0,25 seulement (31/12/2026)
+          "liq-0.25": {"liquidite": 0.25},
           "range-devie": {"devie": True}, "range-devie-0.25": {"devie": True, "liquidite": 0.25},
           "range-devie-bos-15m": {"devie": True, "bos_depuis": "15m"},
           "range-devie-liq-1h": {"devie": True, "liquidite_ut_min": "1h"},
@@ -266,8 +268,9 @@ REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
                                "zone_limite": 0.5, "liquidite": 0.25},
           # après le backtest du 31/12/2026 : liquidité jusqu'au 0,25 seulement, zone au-delà du 0,25 sans point en moins
           "methode-finale": {"devie": True, "liquidite_vue": True, "bos_vue": True, "liquidite_ut_min": "1h",
-                             "zone_limite": 0.5, "liquidite": 0.25, "bougie_plate": 0.02, "malus_zone": False}}   # niveaux mesurés sur le range dévié (WYNN, 30/12/2026)
+                             "zone_limite": 0.5, "liquidite": 0.25, "bougie_plate": 0.02, "malus_zone": False}}
 TITRES = {"non": "", "range-devie": " — niveaux mesurés sur le range dévié",
+          "liq-0.25": " — liquidité de la 3e touche jusqu'au 0,25",
           "range-devie-0.25": " — niveaux mesurés sur le range dévié, liquidité jusqu'au 0,25",
           "range-devie-bos-15m": " — niveaux mesurés sur le range dévié, BOS cherché à partir du 15 min",
           "range-devie-liq-1h": " — niveaux mesurés sur le range dévié, liquidité en 1h au minimum",
@@ -554,7 +557,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
     p.add_argument("--regles", "--deux-bougies", dest="deux_bougies", nargs="*", choices=list(REGLES), default=None,
-                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m, range-devie-liq-1h, liq-1h-bos-15m, vue-partout, vue-partout-liq-1h, vue-partout-0.25, methode, methode-plate, methode-liq-0.25, methode-finale ; "
+                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m, range-devie-liq-1h, liq-1h-bos-15m, vue-partout, vue-partout-liq-1h, vue-partout-0.25, methode, methode-plate, methode-liq-0.25, methode-finale, liq-0.25 ; "
                         "--deux-bougies seul : « les-deux » ; plusieurs : un dossier par règle dans --sortie")
     p.add_argument("--annees", type=float, default=ANNEES,
                    help="années d'historique ; plus de 2 : backtest long, depuis 2016 au plus (voir l'en-tête)")
