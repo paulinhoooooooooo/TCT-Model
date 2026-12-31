@@ -656,6 +656,15 @@ def test_note_moins_un_quand_la_liquidite_est_entre_0_25_et_0_5():
     assert sr.malus_cible("haut", 160.0, 200.0, 100.0) == 1.0      # distribution : 0,4 sous le haut
     assert sr.malus_cible("haut", 190.0, 200.0, 100.0) == 0.0
     assert sr.malus_cible("bas", np.nan, 200.0, 100.0) == 0.0
+    # essai du 31/12/2026 : pas de point en moins quand la cible au-delà du 0,25 est la zone (JBL)
+    assert sr.malus_cible("bas", 140.0, 200.0, 100.0, 140.0) == 1.0
+    sr.mr.regle_par_fil(malus_zone=False)
+    try:
+        assert sr.malus_cible("bas", 140.0, 200.0, 100.0, 140.0) == 0.0        # la zone
+        assert sr.malus_cible("bas", 140.0, 200.0, 100.0, 120.0) == 1.0        # la liquidité
+        assert sr.malus_cible("bas", 140.0, 200.0, 100.0, np.nan) == 1.0
+    finally:
+        sr.mr.regle_par_fil()
 
 
 def test_stop_trop_loin_mesure_au_bos():

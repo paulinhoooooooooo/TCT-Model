@@ -702,14 +702,21 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
                                                         df.at[c, "start"], fin, None, limite=limite))
 
 
-def malus_cible(cote: str, cible: float, haut: float, bas: float) -> float:
+def malus_cible(cote: str, cible: float, haut: float, bas: float, zone: Optional[float] = None) -> float:
     """1 point de note en moins quand la 3e touche vise une liquidité entre 0,25 et 0,5 du range (au-delà du quart
     côté touche ; 21/12/2026) : le modèle reste valide, mais il réussit moins souvent (backtest : 27 % de trades
     gagnés au lieu de 35 %). 0 sinon."""
     if any(isinstance(x, float) and math.isnan(x) for x in (cible, haut, bas)) or haut <= bas:
         return 0.0
+    if zone is not None and not mr.malus_zone() and abs(cible - zone) <= 1e-9 * abs(cible):
+        return 0.0                                 # la cible est le bord de la zone (essai du 31/12/2026)
     pos = (cible - bas) / (haut - bas) if cote == "bas" else (haut - cible) / (haut - bas)
     return 1.0 if pos > mr.QUART_SEUIL + 1e-9 else 0.0
+
+
+def _bord_zone(cote: str, zone) -> Optional[float]:
+    """Bord de la zone le plus proche du milieu : le prix que vise la 3e touche quand elle vise la zone."""
+    return None if zone is None else (zone.haut if cote == "bas" else zone.bas)
 
 
 def note_touche_faite(ecart: float, delai: float, gain: float = np.nan) -> float:
@@ -782,7 +789,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         gain = gain_du_range(cote, rh, rb)
         ligne[f"{cote}_range_haut"], ligne[f"{cote}_range_bas"] = rh, rb      # range vu de ce côté
         ligne[f"{cote}_gain"] = gain
-        ligne[f"{cote}_note"] = (max(0.0, note_sur_5(chance, e, a, gain) - malus_cible(cote, cible, rh, rb))
+        ligne[f"{cote}_note"] = (max(0.0, note_sur_5(chance, e, a, gain) - malus_cible(cote, cible, rh, rb, _bord_zone(cote, seuil.zone)))
                                  if attend else np.nan)
         # 3e touche faite à l'heure : le modèle reste affiché (18/12/2026). La touche est datée au point le plus
         # bas (ou le plus haut) qui suit, jusqu'au retour au 0,5 ou jusqu'à la cassure du BOS, qui fixe ce point
@@ -835,7 +842,7 @@ def decrire(actif: Actif, ut: str, df: pd.DataFrame, rng: mr.RangeTCT) -> dict:
         ligne[f"{cote}_touche3_date"] = date3
         if touchee:
             ligne[f"{cote}_chance_3e"] = 1.0
-            ligne[f"{cote}_note"] = max(0.0, note_touche_faite(e, b3 - b2, gain) - malus_cible(cote, cible3, rh, rb))
+            ligne[f"{cote}_note"] = max(0.0, note_touche_faite(e, b3 - b2, gain) - malus_cible(cote, cible3, rh, rb, _bord_zone(cote, seuil.zone)))
         ligne[f"{cote}_complet_le"] = date3
         ligne[f"{cote}_retour_milieu"] = s.arme
         ligne[f"{cote}_alerte_le"] = _jour_iso(df.at[s.alerte, "end"]) if s.alerte is not None else ""
