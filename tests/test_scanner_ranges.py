@@ -479,6 +479,90 @@ def test_notification_zone_touchee_a_r_r_3_et_approche():
     assert "𝗔𝗢𝗦 · A. O. Smith · 4,5/5 (hier 4/5)\n" in corps
 
 
+
+class _Actif:
+    """Actif minimal : bougies D faites à partir du 5 min donné par séance ({jour: [(ouverture, haut, bas, clôture)]})."""
+    crypto, http = False, None
+
+    def __init__(self, symbole, seances, fin=True):
+        self.symbole, lignes = symbole, []
+        for jour, bougies in seances.items():
+            t0 = pd.Timestamp(jour, tz=sr.NY) + pd.Timedelta(minutes=sr.OUVERTURE)
+            lignes += [(t0 + pd.Timedelta(minutes=5 * k), *b) for k, b in enumerate(bougies)]
+        c = pd.DataFrame(lignes, columns=["start", "open", "high", "low", "close"])
+        self.jour = c.groupby(c["start"].dt.normalize()).agg(open=("open", "first"), high=("high", "max"), low=("low", "min"),
+                                                             close=("close", "last")).reset_index()
+        self.jour["end"] = (self.jour["start"] + pd.Timedelta(minutes=sr.FERMETURE)).dt.tz_convert("UTC")
+        self.jour["start"] = (self.jour["start"] + pd.Timedelta(minutes=sr.OUVERTURE)).dt.tz_convert("UTC")
+        c["start"] = c["start"].dt.tz_convert("UTC")
+        self.cinq = c if fin else c.iloc[:0]
+
+    def serie(self, ut):
+        return self.jour
+
+    def barres(self, ut, debut, fin):
+        return self.cinq[(self.cinq["start"] >= debut) & (self.cinq["start"] < fin)].reset_index(drop=True)
+
+
+def test_bos_touche_hier():
+    """✅ (01/01/2027) : 🎯 de la veille dont le BOS a été touché, même si le prix a refait un plus bas ensuite (Q du
+    24/12/2026 : 110,00 à l'ouverture, BOS 109,74, puis 107,11), et modèles cassés hier."""
+    q = {"actif": "Q", "nom": "Qnity Electronics", "ut": "2D", "cote": "bas", "note": 4.0, "range": "haut 11/11/26 → bas 25/11/26",
+         "bos": 109.739, "stop": 107.27, "objectif": 129.92}
+    seances = {"2026-12-23": [(108.6, 109.37, 107.27, 109.25)],
+               "2026-12-24": [(109.65, 110.0, 108.48, 108.74), (108.74, 108.8, 107.11, 107.67)]}
+    hier, auj = pd.Timestamp("2026-12-24 05:43", tz="UTC"), pd.Timestamp("2026-12-25 05:43", tz="UTC")
+    etat = {"genere_le": hier.isoformat(), "bos_vus_le": hier.isoformat(), "cibles": [q, dict(q, actif="LOIN", bos=115.0)]}
+    actifs = [_Actif("Q", seances), _Actif("LOIN", seances)]
+    t, = sr.bos_touches([], actifs, etat, auj)
+    assert sr.fiche_bos_touche(t) == (
+        "𝗤 · Qnity Electronics · 4/5\n"
+        "vue 2D · haut 11/11/26 → bas 25/11/26 · BOS 109,74 touché le 24/12 à 15h30 · stop 107,27 · objectif 129,92 · R:R 8,2\n"
+        "❌ Stop touché ensuite")
+    # une seule fois : le lendemain, aucune nouvelle séance
+    assert sr.bos_touches([], actifs, dict(etat, bos_vus_le=auj.isoformat()), auj + pd.Timedelta(days=1)) == []
+    # stop pas touché : gain depuis le BOS ; objectif atteint ; sans 5 min, seulement le jour
+    encours, = sr.bos_touches([], [_Actif("Q", {"2026-12-24": [(108, 111, 108, 110.836)]})], etat, auj)
+    assert sr.fiche_bos_touche(encours).endswith("\nEn cours : 110,84 (+1,0 % depuis le BOS)")
+    assert sr.fiche_bos_touche(dict(encours, cours=109.73)).endswith("\nEn cours : 109,73 (+0,0 % depuis le BOS)")
+    gagne, = sr.bos_touches([], [_Actif("Q", {"2026-12-24": [(108, 111, 108, 111), (111, 130, 111, 130)]})], etat, auj)
+    assert sr.fiche_bos_touche(gagne).endswith("\n🏁 Objectif atteint")
+    sans, = sr.bos_touches([], [_Actif("Q", seances, fin=False)], etat, auj)
+    assert "touché le 24/12 · stop" in sr.fiche_bos_touche(sans) and "⚠️" in sr.fiche_bos_touche(sans)
+
+
+def test_bos_casse_hier_sans_etre_dans_les_cibles_de_la_veille():
+    # zone touchée puis BOS cassé le même jour ; l'ouverture au-dessus du BOS, avant le point bas, ne compte pas
+    casse = {"actif": "AOS", "nom": "A. O. Smith", "classe": "action", "ut": "D", "type_range": "baisse", "vivant": True,
+             "taille": 0.2, "range_premier": "bas", "range_bas_date": "07/04/26", "range_haut_date": "12/05/26", "haut_touches": 1,
+             "bas_touches": 3, "bas_retour_milieu": False, "haut_retour_milieu": False, "bas_alerte_ts": 1, "haut_alerte_ts": None,
+             "bas_note": 5.0, "debut_impulsion": "2026-04-07", "fin_impulsion": "2026-05-12", "haut": 120.0, "bas": 100.0,
+             "bas_touche3_en_cours": True, "bas_touche3_prix": 102.0, "bas_bos": 105.0, "bas_stop": 102.0,
+             "bas_bos_casse_le": "24/12/2026"}
+    seances = {"2026-12-24": [(105.5, 106, 104, 104), (104, 104, 102, 103), (103, 105.2, 103, 105.1)]}
+    hier, auj = pd.Timestamp("2026-12-24 05:43", tz="UTC"), pd.Timestamp("2026-12-25 05:43", tz="UTC")
+    etat = {"genere_le": hier.isoformat(), "cibles": []}
+    autres = [dict(casse, bas_bos_casse_le="23/12/2026"), dict(casse, bas_note=3.5), dict(casse, bas_stop=99.0)]
+    assert sr.bos_touches(autres, [_Actif("AOS", seances)], etat, auj) == []
+    t, = sr.bos_touches([casse, dict(casse, ut="2D")], [_Actif("AOS", seances)], etat, auj)
+    assert sr.fiche_bos_touche(t).split("\n")[1:] == [
+        "vue D · bas 07/04/26 → haut 12/05/26 · BOS 105,00 touché le 24/12 à 15h40 · stop 102,00 · objectif 120,00 · R:R 5 · pas dans 🎯 hier",
+        "En cours : 105,10 (+0,1 % depuis le BOS)"]
+    # la case est entre 🎯 et 👀, et part même sans modèle du jour
+    (titre, corps), = sr.messages_version_a({"zone": [], "approche": []}, touches=[t], entete_vix="VIX")
+    assert titre == "Modèles TCT : aucun à 4/5 ou plus" and corps.startswith("VIX\n\n✅ BOS touché hier (1)\n\n𝗔𝗢𝗦 · A. O. Smith · 5/5\n")
+    zone = dict(casse, actif="ZONE", bas_bos_casse_le="")
+    attente = dict(casse, actif="ATT", bas_touches=2, bas_retour_milieu=True, bas_touche3_en_cours=False)
+    etapes = sr.version_a([zone, attente])
+    (titre, corps), = sr.messages_version_a(etapes, touches=[t])
+    assert titre == "Modèles TCT : 2 (dont 2 🆕)" and corps.index("🎯") < corps.index("✅ BOS touché hier (1)") < corps.index("👀 Zone")
+    # l'état garde les 🎯 envoyés ; si l'envoi échoue, ceux d'avant et la date d'avant restent
+    suivant = sr.etat_suivant({}, [], auj, cibles=sr.cibles_du_jour(etapes))
+    assert [(c["actif"], c["bos"], c["stop"], c["objectif"]) for c in suivant["cibles"]] == [("ZONE", 105.0, 102.0, 120.0)]
+    echec = sr.etat_suivant(suivant, [], auj + pd.Timedelta(days=1))
+    assert echec["cibles"] == suivant["cibles"] and echec["bos_vus_le"] == suivant["bos_vus_le"] == "2026-12-25T05:43:00Z"
+
+
 def test_notification_approche_zone_et_liquidite():
     # 29/12/2026 : sous chaque 👀, la zone et la liquidité visées par la 3e touche, avec la vue de chacune
     maintenant = pd.Timestamp("2026-12-29 05:42", tz="UTC")
