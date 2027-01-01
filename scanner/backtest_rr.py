@@ -66,6 +66,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+import backtest_bos as bb
 import modeles_range as mr
 import scanner_ranges as sr
 import taille_position as tp
@@ -129,6 +130,7 @@ def servir_5m(actif: sr.Actif, cinq: pd.DataFrame) -> None:
         return cinq.iloc[rang(debut):rang(fin)]
 
     actif._barres_5m = barres
+    actif.cinq = cinq                                # toute la période, pour backtest_bos.py
     actif.h4 = sr.agreger(cinq, 240, actions=True)
     actif._series.pop("4h", None)
 
@@ -339,10 +341,21 @@ def calculer(actif: sr.Actif, limite: pd.Timestamp, regles: tuple, annees: float
     try:
         cache: dict = {}
         recul = round(SEANCES_PAR_AN * annees * (1.45 if actif.crypto else 1)) if long else sr.ms.RECUL
-        for g in regles:
+        cours = bb.Cours(actif, actif.cinq) if any(g in bb.REGLES_BOS or g in bb.PRECIS for g in regles) and len(getattr(actif, "cinq", ())) else None
+        for g in dict.fromkeys("non" if g in bb.REGLES_BOS else bb.PRECIS.get(g, g) for g in regles):
             mr.regle_par_fil(**REGLES[g])
+            lignes = sr.ranges_de_la_methode(actif, limite, recul, fines=())         # vues D à W seulement
+            # suivi en 5 min : les règles du BOS sur les ranges du scanner, le BOS actuel sur ceux des règles « precis- »
+            noms = ({n: n for n in regles if n in bb.REGLES_BOS} if g == "non" else
+                    {"bos-actuel" + ("-matin" if n.endswith("-matin") else ""): n for n in regles if bb.PRECIS.get(n) == g})
+            if noms and cours is not None:
+                for ln in lignes:
+                    for n, t in bb.trades_bos(actif, ln, tuple(noms), cours, sr.NOTE_MIN_ESSAI).items():
+                        res[noms[n]][0].append(t)
+            if g not in regles:
+                continue
             trades, rejets = res[g]
-            for ln in sr.ranges_de_la_methode(actif, limite, recul, fines=()):       # vues D à W seulement
+            for ln in lignes:
                 t, r = trades_de_la_ligne(actif, ln, cache, sl_au_3e=long)
                 trades += t
                 for k, v in r.items():
@@ -450,7 +463,7 @@ def gestion_du_risque(trades: pd.DataFrame, p: tp.Parametres = tp.PARAMS) -> tup
 def resume(trades: pd.DataFrame, infos: dict) -> str:
     entete = ("| Trades | Nombre | Terminés | Réussite | Moyenne par trade | Moyenne (entrée réelle) | Total |\n"
               "|---|---|---|---|---|---|---|")
-    regle = TITRES.get(_regle(infos), "")
+    regle = TITRES.get(_regle(infos), f" — {_regle(infos)}")
     lignes = [f"# Backtest R:R ({infos['date']}){regle}", "",
               f"{infos['actifs']} actifs analysés sur {infos['univers']} (au hasard), {infos.get('annees', ANNEES):g} ans d'historique, "
               f"{infos['minutes']:.0f} min. {len(trades)} trades (doublons retirés : même actif, même BOS, même stop, "
@@ -568,8 +581,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                    help="secondes entre deux requêtes Alpaca (0,32 seul ; plus lent quand plusieurs passages tournent)")
     p.add_argument("--tranche", help="« i/n » : seulement le i-e actif sur n (passages en parallèle)")
     p.add_argument("--fusionner", nargs="+", help="dossiers des tranches à rassembler (rien n'est téléchargé)")
-    p.add_argument("--regles", "--deux-bougies", dest="deux_bougies", nargs="*", choices=list(REGLES), default=None,
-                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m, range-devie-liq-1h, liq-1h-bos-15m, vue-partout, vue-partout-liq-1h, vue-partout-0.25, methode, methode-plate, methode-liq-0.25, methode-finale, liq-0.25, zone-0.5, sans-limite, bos-suivi ; "
+    p.add_argument("--regles", "--deux-bougies", dest="deux_bougies", nargs="*", choices=list(REGLES) + list(bb.REGLES_BOS) + list(bb.PRECIS), default=None,
+                   help="règle(s) à essayer : non (actuelle), retour, touche3, les-deux (2 bougies), liquidite-0.5, plus-bas, zone-vue, plus-bas-zone-vue, tout-vue, range-devie, range-devie-0.25, range-devie-bos-15m, range-devie-liq-1h, liq-1h-bos-15m, vue-partout, vue-partout-liq-1h, vue-partout-0.25, methode, methode-plate, methode-liq-0.25, methode-finale, liq-0.25, zone-0.5, sans-limite, bos-suivi, et les règles du BOS de backtest_bos.py (backtest long, actions) ; "
                         "--deux-bougies seul : « les-deux » ; plusieurs : un dossier par règle dans --sortie")
     p.add_argument("--annees", type=float, default=ANNEES,
                    help="années d'historique ; plus de 2 : backtest long, depuis 2016 au plus (voir l'en-tête)")
