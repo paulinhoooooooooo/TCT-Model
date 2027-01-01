@@ -55,8 +55,8 @@ Zone et liquidité suivent le range
 
 Niveau de liquidité (même cascade d'unités de temps)
   * Sur la jambe du Zig Zag entre la touche et le retour au milieu : le premier sommet intermédiaire
-    (distribution), qui doit se trouver entre 0 et 0,5 ; ou le premier creux intermédiaire
-    (accumulation), entre 0,5 et 1 (0,25 et 0,75 jusqu'au 21/12/2026 : LIMITE_LIQUIDITE). Jambe droite ou
+    (distribution), qui doit se trouver entre 0 et 0,25 ; ou le premier creux intermédiaire
+    (accumulation), entre 0,75 et 1 (0,5 du 21/12/2026 au 01/01/2027 : LIMITE_LIQUIDITE). Jambe droite ou
     point trop éloigné : unité de temps inférieure.
 """
 
@@ -120,7 +120,7 @@ def regle_des_niveaux() -> tuple[bool, bool, bool]:
 
 
 def limite_liquidite() -> float:
-    """Jusqu'où la liquidité (et le BOS) de la 3e touche peut aller, depuis l'extrême : 0,25 = le quart du range
+    """Jusqu'où la liquidité de la 3e touche peut aller, depuis l'extrême : 0,25 = le quart du range
     côté touche ; celle du fil, sinon celle du module."""
     v = getattr(_REGLE_FIL, "liquidite", None)
     return LIMITE_LIQUIDITE if v is None else v
@@ -137,12 +137,13 @@ def regle_deux_bougies() -> tuple[bool, bool]:
     r, t = getattr(_REGLE_FIL, "retour", None), getattr(_REGLE_FIL, "touche3", None)
     return (DEUX_BOUGIES_RETOUR if r is None else r), (DEUX_BOUGIES_TOUCHE3 if t is None else t)
 MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture ou clôture) sort de la déviation
-# Le niveau de liquidité visé par la 3e touche (et le BOS) peut aller jusqu'au 0,5 depuis le 21/12/2026 (avant :
-# entre 0 et 0,25, ou 0,75 et 1) : le stop est sous le 3e point, il reste petit. Backtest (stop sous le 3e point,
-# R:R ≥ 3, 2 280 $) : +2 212 $ au lieu de +1 148 $ sur 2 ans ; le BOS est trouvé plus souvent sur une grande unité
-# (1h, 4h) que collé au 3e point en 5 min, il réussit plus souvent (43 % au lieu de 31 %). Liquidité entre 0,25 et
-# 0,5 : un point de note en moins (scanner_ranges.malus_cible). La zone d'offre / de demande reste dans le quart.
-LIMITE_LIQUIDITE = 0.5
+# Le niveau de liquidité visé par la 3e touche est dans le quart du range côté touche (entre 0 et 0,25, ou 0,75 et 1),
+# comme la zone, depuis le 01/01/2027 ; plus loin, on descend d'unité de temps. Du 21/12/2026 au 31/12/2026 il pouvait
+# aller jusqu'au 0,5. Backtest sur 10 ans : 34,2 % de réussite et +11,39 € par trade au lieu de 33,1 % et +9,94 €.
+LIMITE_LIQUIDITE = 0.25
+# Le BOS, lui, peut aller jusqu'au 0,5 (21/12/2026) : il est trouvé plus souvent sur une grande unité (1h, 4h) que
+# collé au 3e point en 5 min, et il réussit plus souvent (43 % au lieu de 31 %).
+LIMITE_BOS = 0.5
 MECHE_MIN = 0.40         # mèche de rejet : au moins 40 % de la hauteur de la bougie
 TOUCHES_ALERTE = 2       # alerte à la 2e touche suivie d'un retour au milieu
 BAISSE_FORTE = 0.20      # alerte « après forte baisse » : baisse d'au moins 20 % en structure baissière (30 % jusqu'au 09/12/2026)

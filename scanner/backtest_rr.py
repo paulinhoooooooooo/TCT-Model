@@ -177,7 +177,7 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict) -> tuple[list[dic
 
 
 # Règles essayées (modeles_range.regle_par_fil) : 2 bougies pour le retour au 0,5 et / ou la 3e touche (20/12/2026),
-# liquidité de la 3e touche jusqu'au 0,5 au lieu du 0,25 (21/12/2026)
+# liquidité de la 3e touche jusqu'au 0,5 au lieu du 0,25 (21/12/2026 ; règle du scanner jusqu'au 31/12/2026)
 REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
           "les-deux": {"retour": True, "touche3": True}, "liquidite-0.5": {"liquidite": 0.5}}
 TITRES = {"non": "", "liquidite-0.5": " — liquidité de la 3e touche jusqu'au 0,5",
