@@ -698,8 +698,8 @@ def bos_de_la_3e_touche(actif: "Actif", ut: str, df: pd.DataFrame, cote: str, ci
         return bos
     fen = mr.Fenetres(actif.barres, df.at[b2, "start"] - pd.Timedelta(days=10), jour["end"].iat[-1])
     return mr.suivre_le_bos(bos, jour, int(suite[0]), cote,
-                            lambda fin: mr.chercher_bos(fen, cascade, cote, df.at[b2, "start"], df.at[b2, "end"],
-                                                        df.at[c, "start"], fin, None, limite=limite))
+                            lambda fin, vues=cascade: mr.chercher_bos(fen, vues, cote, df.at[b2, "start"], df.at[b2, "end"],
+                                                                      df.at[c, "start"], fin, None, limite=limite), cascade)
 
 
 def malus_cible(cote: str, cible: float, haut: float, bas: float, zone: Optional[float] = None) -> float:

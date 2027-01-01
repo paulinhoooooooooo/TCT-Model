@@ -413,6 +413,26 @@ def test_bos_recherche_dans_toute_la_cascade_au_nouveau_plus_bas():
         mr.regle_par_fil()
 
 
+def test_bos_suivi_jusqu_a_la_vue_du_bos_deja_trouve():
+    # essai du 01/01/2027 (Q 2D) : BOS 109,74 en 1h ; au nouveau plus bas, le 3h a un sommet à 109,75 (pas plus bas)
+    # et le 1h un sommet à 109,02. Règle actuelle : on s'arrête au 3h, le BOS reste 109,74. Essai : 109,02.
+    h = _barres_1h([108, 107, 106, 105, 106])
+    t = h["start"]
+    trouves = {"3h": 109.75, "1h": 109.02, "15m": 107.37}
+    cascade = ["D", "3h", "1h", "15m"]
+
+    def rechercher(fin, vues=tuple(cascade)):
+        return next(((u, h, 3, 0, trouves[u]) for u in vues if u in trouves), None)
+    for essai, attendu in ((False, 109.74), (True, 109.02)):       # jamais le 15m : sous la vue du BOS déjà trouvé
+        mr.regle_par_fil(bos_suivi=essai)
+        try:
+            bos = mr.Bos("1h", prix=109.74, debut=t[0], prise=t[0], extreme=107.0)
+            mr.suivre_le_bos(bos, h, 1, "bas", rechercher, cascade)
+            assert bos.ut == "1h" and bos.prix == pytest.approx(attendu) and bos.casse is None
+        finally:
+            mr.regle_par_fil()
+
+
 def test_notification_zone_touchee_a_r_r_3_et_approche():
     maintenant = pd.Timestamp("2026-12-19 01:00", tz="UTC")
     base = {"actif": "AOS", "nom": "A. O. Smith", "classe": "action", "ut": "D", "type_range": "baisse",

@@ -112,7 +112,8 @@ def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
                   devie: Optional[bool] = None, bos_depuis: Optional[str] = None,
                   liquidite_ut_min: Optional[str] = None, bos_vue: Optional[bool] = None,
                   zone_limite: Optional[float] = None, bougie_plate: Optional[float] = None,
-                  malus_zone: Optional[bool] = None, malus: Optional[bool] = None) -> None:
+                  malus_zone: Optional[bool] = None, malus: Optional[bool] = None,
+                  bos_suivi: Optional[bool] = None) -> None:
     """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
     3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE), zone et liquidité prises au point le
     plus bas de la 2e touche (PLUS_BAS_2E_TOUCHE), cherchées depuis la vue du range (*_DEPUIS_LA_VUE)."""
@@ -120,7 +121,7 @@ def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
     _REGLE_FIL.plus_bas, _REGLE_FIL.zone_vue, _REGLE_FIL.liquidite_vue = plus_bas, zone_vue, liquidite_vue
     _REGLE_FIL.devie, _REGLE_FIL.bos_depuis, _REGLE_FIL.liquidite_ut_min = devie, bos_depuis, liquidite_ut_min
     _REGLE_FIL.bos_vue, _REGLE_FIL.zone_limite, _REGLE_FIL.bougie_plate = bos_vue, zone_limite, bougie_plate
-    _REGLE_FIL.malus_zone, _REGLE_FIL.malus = malus_zone, malus
+    _REGLE_FIL.malus_zone, _REGLE_FIL.malus, _REGLE_FIL.bos_suivi = malus_zone, malus, bos_suivi
 
 
 def regle_des_niveaux() -> tuple[bool, bool, bool]:
@@ -179,6 +180,12 @@ def malus() -> bool:
     return getattr(_REGLE_FIL, "malus", None) is not False
 
 
+def bos_suivi() -> bool:
+    """BOS_SUIVI : règle du fil, sinon celle du module."""
+    v = getattr(_REGLE_FIL, "bos_suivi", None)
+    return BOS_SUIVI if v is None else v
+
+
 def limite_zone() -> float:
     """Jusqu'où la zone de la 3e touche peut aller, depuis l'extrême (LIMITE_ZONE, ou règle du fil)."""
     v = getattr(_REGLE_FIL, "zone_limite", None)
@@ -203,6 +210,10 @@ LIMITE_LIQUIDITE = 0.25
 # Le BOS, lui, peut aller jusqu'au 0,5 (21/12/2026) : il est trouvé plus souvent sur une grande unité (1h, 4h) que
 # collé au 3e point en 5 min, et il réussit plus souvent (43 % au lieu de 31 %).
 LIMITE_BOS = 0.5
+# Essai du 01/01/2027 (Q) : après un nouveau plus bas, le nouveau BOS est cherché jusqu'à la vue du BOS déjà trouvé, et
+# c'est le 1er sommet plus bas que lui qui compte. Q : BOS 109,74 (1h, 22/12) ; au plus bas du 30/12, le 3h donne 109,75,
+# pas plus bas ; avec l'essai on descend jusqu'au 1h : 109,02. Éteint : on s'arrête à la 1re vue qui a un sommet.
+BOS_SUIVI = False
 BOS_DEPUIS_LA_VUE = False   # essai du 30/12/2026 (JBL) : BOS cherché à partir de la vue du range (2D, puis D, 4h…)
 LIQUIDITE_UT_MIN = None  # essai du 30/12/2026 : « 1h » = pas de liquidité cherchée sous le 1h ; None : jusqu'au 5 min
 MALUS_ZONE = True        # essai du 31/12/2026 : False = pas de point en moins quand la cible au-delà du 0,25 est la zone
@@ -1061,18 +1072,22 @@ def chercher_bos(fenetres: Fenetres, cascade: list[str], cote: str, debut2: pd.T
 
 
 def suivre_le_bos(bos: "Bos", df: pd.DataFrame, depart: int, cote: str,
-                  rechercher: Callable[[pd.Timestamp], Optional[tuple]]) -> "Bos":
+                  rechercher: Callable[..., Optional[tuple]], cascade: Optional[list] = None) -> "Bos":
     """Suit le BOS sur les bougies `df` à partir de la barre `depart` (modifie `bos`) : cassé dès qu'une mèche le
     dépasse. Si le prix va plus bas (plus haut pour une distribution) sans le casser, ce nouveau plus bas devient le
     3e point : le BOS est recherché à nouveau dans toute la cascade (`rechercher(fin de la bougie)`), et gardé s'il
     est plus proche (19/12/2026). Pour la bougie du nouveau plus bas, c'est sa clôture qui compte (on ne sait pas
-    si sa mèche vient avant ou après)."""
+    si sa mèche vient avant ou après). `cascade` : vues de la recherche, pour l'essai BOS_SUIVI."""
     bas = cote == "bas"
     hi, lo, cl = (df[x].to_numpy(float) for x in ("high", "low", "close"))
     for j in range(depart, len(df)):
         if (lo[j] < bos.extreme) if bas else (hi[j] > bos.extreme):
             bos.extreme, bos.prise = (lo[j] if bas else hi[j]), df["start"].iat[j]
-            r = rechercher(df["end"].iat[j])
+            if cascade and bos.ut in cascade and bos_suivi():
+                r = next((x for u in cascade[:cascade.index(bos.ut) + 1] if (x := rechercher(df["end"].iat[j], [u])) is not None
+                          and ((x[4] < bos.prix) if bas else (x[4] > bos.prix))), None)
+            else:
+                r = rechercher(df["end"].iat[j])
             if r is not None and ((r[4] < bos.prix) if bas else (r[4] > bos.prix)):
                 ut, dfb, _, kb, prix = r
                 bos.ut, bos.prix, bos.debut = ut, prix, dfb["start"].iat[kb]
@@ -1110,8 +1125,8 @@ def niveau_bos(barres: SourceBarres, cascade: list[str], cote: str, debut2: pd.T
     if (float(df["close"].iat[kp]) >= prix) if bas else (float(df["close"].iat[kp]) <= prix):
         bos.casse = df["start"].iat[kp]
         return bos
-    return suivre_le_bos(bos, df, kp + 1, cote, lambda fin: chercher_bos(fen, cascade, cote, debut2, fin2, debut3,
-                                                                         fin, None, contexte, limite))
+    return suivre_le_bos(bos, df, kp + 1, cote, lambda fin, c=cascade: chercher_bos(fen, c, cote, debut2, fin2, debut3,
+                                                                                   fin, None, contexte, limite), cascade)
 
 
 def seuil_cote(df: pd.DataFrame, ut: str, barres: SourceBarres, cote: str, barre_extreme: int,
