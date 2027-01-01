@@ -45,6 +45,8 @@ def test_choix_du_bos_selon_la_regle():
     assert bb.choisir("meme-vue", cascade, vus, None)[0] == 109.75
     assert [bb.choisir("dernier", cascade[:cascade.index(u) + 1], vus, deja)[0] for u in ("1h", "15m", "5m")] == [109.02, 107.37, 105.18]
     assert bb.choisir("dernier", cascade, {}, None) is None
+    # BOS à au moins 3 % du point bas (104,28 : 107,41) : 15 min et 5 min trop près, on remonte au 1h
+    assert bb.choisir("dernier", cascade, vus, deja, 104.28 * 1.03)[0] == 109.02
 
 
 def _etat(i0, i_bas, prix):

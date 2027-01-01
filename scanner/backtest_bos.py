@@ -12,7 +12,8 @@ Mêmes ranges, zones, liquidités et 3es touches que le scanner ; seul le BOS ch
   - « dernier-X »   : le sommet le plus bas de toutes les vues, de celle du range jusqu'à X (1h, 30m, 15m ou 5m) : le
                       dernier BOS formé ;
   - « …-3pc »       : chaque règle, mais le BOS doit être à au moins 3 % au-dessus du point bas : un sommet plus proche ne
-                      compte pas, on prend le suivant (dans la même vue, sinon plus bas dans les vues).
+                      compte pas. « dernier-X » : on remonte alors à une vue plus haute, dont le sommet est plus haut ;
+                      les autres règles prennent le sommet suivant de la même vue, sinon descendent.
 
 Suivi en bougies de 5 min, de la prise de la cible à la sortie. Le suivi en bougies D de backtest_rr.py ne voit pas un BOS
 cassé puis un nouveau plus bas dans la même journée : avec un BOS de petite vue, il oublierait des trades perdus.
@@ -128,11 +129,12 @@ class Sommets:
         return float(self.prix[k]), self.ut, int(self.st[self.barre[k]])
 
 
-def choisir(methode: str, cascade: list, trouves: dict, actuel: Optional[tuple]) -> Optional[tuple]:
-    """BOS donné par la règle, parmi les sommets `trouves` ({vue: (prix, vue, date)}) ; `actuel` : le BOS déjà trouvé."""
+def choisir(methode: str, cascade: list, trouves: dict, actuel: Optional[tuple], mini: float = 0.0) -> Optional[tuple]:
+    """BOS donné par la règle, parmi les sommets `trouves` ({vue: (prix, vue, date)}) ; `actuel` : le BOS déjà trouvé ;
+    « dernier » : le plus bas des sommets à partir de `mini`, un par vue."""
     vus = [trouves[u] for u in cascade if trouves.get(u) is not None]
     if methode == "dernier":
-        return min(vus, key=lambda x: x[0], default=None)
+        return min((x for x in vus if x[0] >= mini), key=lambda x: x[0], default=None)
     if methode == "meme-vue" and actuel is not None:
         plus_haut = cascade[:cascade.index(actuel[1]) + 1]
         return next((x for x in vus if x[1] in plus_haut and x[0] < actuel[0]), None)
@@ -162,9 +164,10 @@ def suivre_en_direct(cours: Cours, etats: list, i_fin: int, regle: tuple, cascad
     """Entrée d'une règle, le BOS étant refait dès qu'on en sait plus. `etats` : [(1re bougie où l'état est connu, bougie
     du plus bas, {(limite, écart): {vue: BOS}})]."""
     _, limite, methode, _, ecart = regle
+    cle = (limite, 0.0 if methode == "dernier" else ecart)
     bos = None
     for n, (i0, i_bas, trouves) in enumerate(etats):
-        r = choisir(methode, cascade, trouves[limite, ecart], bos)
+        r = choisir(methode, cascade, trouves[cle], bos, float(cours.l[i_bas]) * (1 + ecart))
         if r is not None and (bos is None or r[0] < bos[0]):
             bos = r
         i1 = etats[n + 1][0] if n + 1 < len(etats) else i_fin
@@ -181,6 +184,7 @@ def suivre_au_matin(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade
     scanner : l'ordre est posé le matin et ne bouge pas de la journée. Modèle caché (pas d'ordre) si le BOS est déjà cassé :
     le jour de la 3e touche, par une mèche après le plus bas ; ensuite, par la clôture du jour du nouveau plus bas."""
     _, limite, methode, _, ecart = regle
+    cle = (limite, 0.0 if methode == "dernier" else ecart)
     bos, vu, premier = None, None, True
     for s in range(cours.seance[etats[0][1]] + 1, cours.seance[-1] + 1):
         j0, j1 = int(cours.debuts[s]), int(cours.debuts[s + 1]) if s + 1 < len(cours.debuts) else len(cours.t)
@@ -188,7 +192,7 @@ def suivre_au_matin(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade
             return None
         etat = [x for x in etats if x[0] <= j0][-1]
         if etat is not vu:
-            r = choisir(methode, cascade, etat[2][limite, ecart], bos)
+            r = choisir(methode, cascade, etat[2][cle], bos, float(cours.l[etat[1]]) * (1 + ecart))
             if r is not None and (bos is None or r[0] < bos[0]):
                 bos = r
                 if (cours.h[etat[1] + 1:j0].max(initial=-np.inf) if premier else cours.c[j0 - 1]) >= bos[0]:
@@ -255,7 +259,7 @@ def trades_bos(actif: "sr.Actif", ln: dict, regles: tuple, cours: Cours, note_mi
     fin = int(cours.t[i_fin - 1]) + CINQ_MIN
     vues = {u: Sommets(cours, u, int(st[b2]), int(en[b2]), fin) for u in dict.fromkeys(cascades[True] + cascades[False])}
     etats = etats_du_bos(cours, vues, i_prise, i_fin, {x: bas + x * (haut - bas) for x in (0.25, 0.5)},
-                         {REGLES_BOS[g][4] for g in regles})
+                         {0.0} | {REGLES_BOS[g][4] for g in regles})
     cible, p2 = float(ln["range_haut_prix"]), float(ln["bas_touche2_prix"])
     for nom in dict.fromkeys(g.removesuffix("-matin") for g in regles):
         regle = REGLES_BOS[nom]
