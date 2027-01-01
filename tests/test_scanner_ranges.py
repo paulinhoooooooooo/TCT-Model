@@ -658,6 +658,11 @@ def test_note_moins_un_quand_la_liquidite_est_entre_0_25_et_0_5():
     assert sr.malus_cible("bas", np.nan, 200.0, 100.0) == 0.0
     # essai du 31/12/2026 : pas de point en moins quand la cible au-delà du 0,25 est la zone (JBL)
     assert sr.malus_cible("bas", 140.0, 200.0, 100.0, 140.0) == 1.0
+    sr.mr.regle_par_fil(malus=False)
+    try:
+        assert sr.malus_cible("bas", 140.0, 200.0, 100.0) == 0.0               # essai du 01/01/2027 : aucun point en moins
+    finally:
+        sr.mr.regle_par_fil()
     sr.mr.regle_par_fil(malus_zone=False)
     try:
         assert sr.malus_cible("bas", 140.0, 200.0, 100.0, 140.0) == 0.0        # la zone

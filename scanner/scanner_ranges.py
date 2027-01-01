@@ -707,7 +707,7 @@ def malus_cible(cote: str, cible: float, haut: float, bas: float, zone: Optional
     côté touche ; 21/12/2026) : le modèle reste valide, mais il réussit moins souvent (backtest : 27 % de trades
     gagnés au lieu de 35 %). 0 sinon. Ne sert plus depuis le 01/01/2027 (liquidité limitée au 0,25), sauf si
     `LIMITE_LIQUIDITE` est remise à 0,5."""
-    if any(isinstance(x, float) and math.isnan(x) for x in (cible, haut, bas)) or haut <= bas:
+    if any(isinstance(x, float) and math.isnan(x) for x in (cible, haut, bas)) or haut <= bas or not mr.malus():
         return 0.0
     if zone is not None and not mr.malus_zone() and abs(cible - zone) <= 1e-9 * abs(cible):
         return 0.0                                 # la cible est le bord de la zone (essai du 31/12/2026)

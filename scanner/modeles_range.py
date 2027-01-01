@@ -112,7 +112,7 @@ def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
                   devie: Optional[bool] = None, bos_depuis: Optional[str] = None,
                   liquidite_ut_min: Optional[str] = None, bos_vue: Optional[bool] = None,
                   zone_limite: Optional[float] = None, bougie_plate: Optional[float] = None,
-                  malus_zone: Optional[bool] = None) -> None:
+                  malus_zone: Optional[bool] = None, malus: Optional[bool] = None) -> None:
     """Règles d'essai pour le fil en cours (None : celles du module) : 2 bougies pour le retour au 0,5 et pour la
     3e touche, limite de la liquidité visée par la 3e touche (LIMITE_LIQUIDITE), zone et liquidité prises au point le
     plus bas de la 2e touche (PLUS_BAS_2E_TOUCHE), cherchées depuis la vue du range (*_DEPUIS_LA_VUE)."""
@@ -120,7 +120,7 @@ def regle_par_fil(retour: Optional[bool] = None, touche3: Optional[bool] = None,
     _REGLE_FIL.plus_bas, _REGLE_FIL.zone_vue, _REGLE_FIL.liquidite_vue = plus_bas, zone_vue, liquidite_vue
     _REGLE_FIL.devie, _REGLE_FIL.bos_depuis, _REGLE_FIL.liquidite_ut_min = devie, bos_depuis, liquidite_ut_min
     _REGLE_FIL.bos_vue, _REGLE_FIL.zone_limite, _REGLE_FIL.bougie_plate = bos_vue, zone_limite, bougie_plate
-    _REGLE_FIL.malus_zone = malus_zone
+    _REGLE_FIL.malus_zone, _REGLE_FIL.malus = malus_zone, malus
 
 
 def regle_des_niveaux() -> tuple[bool, bool, bool]:
@@ -172,6 +172,11 @@ def malus_zone() -> bool:
     """MALUS_ZONE : règle du fil, sinon celle du module."""
     v = getattr(_REGLE_FIL, "malus_zone", None)
     return MALUS_ZONE if v is None else v
+
+
+def malus() -> bool:
+    """Un point de note en moins quand la cible est au-delà du 0,25 : oui, sauf règle du fil (essai du 01/01/2027)."""
+    return getattr(_REGLE_FIL, "malus", None) is not False
 
 
 def limite_zone() -> float:

@@ -51,3 +51,18 @@ def test_stop_au_niveau_du_bos_sans_division_par_zero(monkeypatch):
     assert rejets == {} and len(trades) == 1
     assert trades[0]["p3"] == trades[0]["bos"] == 100.0 and np.isnan(trades[0]["rr_3e"])
     assert trades[0]["issue_3e"] == "stop au-delà de l'entrée" and trades[0]["rr"] == 3.0
+
+
+def test_regles_zone_et_liquidite_du_01_01_2027():
+    # « non » = zone et liquidité sous le 0,25 ; les deux essais laissent la zone, puis les deux, aller jusqu'au 0,5
+    import backtest_rr as b
+    import modeles_range as mr
+    vu = {}
+    for g in ("non", "zone-0.5", "sans-limite", "liquidite-0.5"):
+        try:
+            mr.regle_par_fil(**b.REGLES[g])
+            vu[g] = (mr.limite_zone(), mr.limite_liquidite(), mr.malus())
+        finally:
+            mr.regle_par_fil()
+    assert vu == {"non": (0.25, 0.25, True), "zone-0.5": (0.5, 0.25, False), "sans-limite": (0.5, 0.5, False),
+                  "liquidite-0.5": (0.25, 0.5, True)}
