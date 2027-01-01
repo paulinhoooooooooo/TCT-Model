@@ -55,8 +55,8 @@ Zone et liquidité suivent le range
 
 Niveau de liquidité (même cascade d'unités de temps)
   * Sur la jambe du Zig Zag entre la touche et le retour au milieu : le premier sommet intermédiaire
-    (distribution), qui doit se trouver entre 0 et 0,5 ; ou le premier creux intermédiaire
-    (accumulation), entre 0,5 et 1 (0,25 et 0,75 jusqu'au 21/12/2026 : LIMITE_LIQUIDITE). Jambe droite ou
+    (distribution), qui doit se trouver entre 0 et 0,25 ; ou le premier creux intermédiaire
+    (accumulation), entre 0,75 et 1 (0,5 du 21/12/2026 au 01/01/2027 : LIMITE_LIQUIDITE). Jambe droite ou
     point trop éloigné : unité de temps inférieure.
 """
 
@@ -191,13 +191,13 @@ def regle_deux_bougies() -> tuple[bool, bool]:
     r, t = getattr(_REGLE_FIL, "retour", None), getattr(_REGLE_FIL, "touche3", None)
     return (DEUX_BOUGIES_RETOUR if r is None else r), (DEUX_BOUGIES_TOUCHE3 if t is None else t)
 MORT_SUR_CORPS = True    # 17/12/2026 : le range meurt quand le corps (ouverture ou clôture) sort de la déviation
-# Le niveau de liquidité visé par la 3e touche (et le BOS) peut aller jusqu'au 0,5 depuis le 21/12/2026 (avant :
-# entre 0 et 0,25, ou 0,75 et 1) : le stop est sous le 3e point, il reste petit. Backtest (stop sous le 3e point,
-# R:R ≥ 3, 2 280 $) : +2 212 $ au lieu de +1 148 $ sur 2 ans ; le BOS est trouvé plus souvent sur une grande unité
-# (1h, 4h) que collé au 3e point en 5 min, il réussit plus souvent (43 % au lieu de 31 %). Liquidité entre 0,25 et
-# 0,5 : un point de note en moins (scanner_ranges.malus_cible). La zone d'offre / de demande reste dans le quart.
-LIMITE_LIQUIDITE = 0.5
-LIMITE_BOS = 0.5         # le BOS peut aller jusqu'au 0,5, même quand un essai limite la liquidité au 0,25
+# Le niveau de liquidité visé par la 3e touche est dans le quart du range côté touche (entre 0 et 0,25, ou 0,75 et 1),
+# comme la zone, depuis le 01/01/2027 ; plus loin, on descend d'unité de temps. Du 21/12/2026 au 31/12/2026 il pouvait
+# aller jusqu'au 0,5. Backtest sur 10 ans : 34,2 % de réussite et +11,39 € par trade au lieu de 33,1 % et +9,94 €.
+LIMITE_LIQUIDITE = 0.25
+# Le BOS, lui, peut aller jusqu'au 0,5 (21/12/2026) : il est trouvé plus souvent sur une grande unité (1h, 4h) que
+# collé au 3e point en 5 min, et il réussit plus souvent (43 % au lieu de 31 %).
+LIMITE_BOS = 0.5
 BOS_DEPUIS_LA_VUE = False   # essai du 30/12/2026 (JBL) : BOS cherché à partir de la vue du range (2D, puis D, 4h…)
 LIQUIDITE_UT_MIN = None  # essai du 30/12/2026 : « 1h » = pas de liquidité cherchée sous le 1h ; None : jusqu'au 5 min
 MALUS_ZONE = True        # essai du 31/12/2026 : False = pas de point en moins quand la cible au-delà du 0,25 est la zone

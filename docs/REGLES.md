@@ -513,3 +513,11 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     - Backtest sur 10 ans (536 actifs, R:R ≥ 3, gain visé ≤ 50 %, stop au 3e point, 1 % de risque sur 2 000 €) :
       32,3 % de réussite et +8,62 € par trade sur 2 424 trades, contre 32,4 % et +8,71 € sur 2 335 : pareil. S&P
       SmallCap 600 : +5,91 € contre +5,64 €, pareil aussi.
+40. **Liquidité de la 3e touche limitée au 0,25 (01/01/2027)** (`modeles_range.LIMITE_LIQUIDITE`). Le creux (ou le
+    sommet) doit être dans le quart du range côté touche, comme la zone ; plus loin, on descend d'unité de temps. S'il
+    n'y a rien, la 3e touche vise la zone, sinon le bas (ou le haut) du range. Avant (du 21/12 au 31/12/2026) : jusqu'au
+    0,5, avec un point de note en moins au-delà du 0,25.
+    - Le **BOS** n'est pas concerné : il peut toujours aller jusqu'au 0,5 (`LIMITE_BOS`).
+    - Backtest sur 10 ans (note ≥ 4, R:R ≥ 3, gain visé ≤ 50 %, stop au 3e point, 1 % de risque sur 2 000 €) : 34,2 %
+      de réussite et +11,39 € par trade sur 1 897 trades, contre 33,1 % et +9,94 € sur 2 082. S&P SmallCap 600 : 30,9 %
+      et +5,66 € contre 29,9 % et +4,98 €.

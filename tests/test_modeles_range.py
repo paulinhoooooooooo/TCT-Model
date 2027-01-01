@@ -177,8 +177,8 @@ def test_zone_et_liquidite_seulement_dans_le_quart_du_range():
     assert mr.Seuil(zone=mr.Zone("D", 116.0, 120.0, t)).prix("haut", 120.0, 110.0) == 116.0
     assert mr.Seuil(zone=mr.Zone("D", 100.0, 107.0, t)).prix("bas", 100.0, 110.0) == 100.0    # cas ECHO
     assert mr.Seuil(zone=mr.Zone("D", 100.0, 104.0, t)).prix("bas", 100.0, 110.0) == 104.0
-    # liquidité : jusqu'au 0,5 depuis le 21/12/2026 (au-delà du milieu, non)
-    assert mr.Seuil(liquidite=mr.Liquidite("4h", 106.0, t)).prix("bas", 100.0, 110.0) == 106.0
+    # liquidité : dans le quart aussi depuis le 01/01/2027 (jusqu'au 0,5 du 21/12 au 31/12/2026)
+    assert mr.Seuil(liquidite=mr.Liquidite("4h", 106.0, t)).prix("bas", 100.0, 110.0) == 100.0
     assert mr.Seuil(liquidite=mr.Liquidite("4h", 103.0, t)).prix("bas", 100.0, 110.0) == 103.0
     assert mr.Seuil(liquidite=mr.Liquidite("4h", 111.0, t)).prix("bas", 100.0, 110.0) == 100.0
 
@@ -534,22 +534,25 @@ def test_regle_des_2_bougies_par_fil():
     assert mr.regle_deux_bougies() == (False, False)
 
 
-def test_liquidite_de_la_3e_touche_jusqu_au_0_5():
-    # 21/12/2026 : range 100 → 200 ; accumulation, liquidité à 140 (0,4 au-dessus du bas), zone à 140
+def test_liquidite_de_la_3e_touche_jusqu_au_0_25():
+    # 01/01/2027 : range 100 → 200 ; accumulation, liquidité à 140 (0,4 au-dessus du bas), zone à 140
     liq = mr.Seuil(liquidite=mr.Liquidite("D", prix=140.0, debut=pd.Timestamp("2026-01-01")))
     zone = mr.Seuil(zone=mr.Zone("D", bas=130.0, haut=140.0, debut=pd.Timestamp("2026-01-01")))
     assert mr.niveau_cote(200, 100, "bas", 0.25) == 125 and mr.niveau_cote(200, 100, "haut", 0.25) == 175
-    assert mr.limite_liquidite() == 0.5
-    assert liq.prix("bas", 100.0, 150.0) == 140.0                  # jusqu'au 0,5 : visée
+    assert mr.limite_liquidite() == 0.25
+    assert mr.LIMITE_BOS == 0.5                                    # le BOS, lui, va jusqu'au 0,5
+    assert liq.prix("bas", 100.0, 150.0) == 100.0                  # au-delà du 0,25 : pas visée
     assert zone.prix("bas", 100.0, 150.0) == 100.0                 # la zone reste dans le quart
     haut = mr.Seuil(liquidite=mr.Liquidite("D", prix=155.0, debut=pd.Timestamp("2026-01-01")))
-    assert haut.prix("haut", 200.0, 150.0) == 155.0                # distribution : 0,45 sous le haut
+    assert haut.prix("haut", 200.0, 150.0) == 200.0                # distribution : 0,45 sous le haut
+    pres = mr.Seuil(liquidite=mr.Liquidite("D", prix=120.0, debut=pd.Timestamp("2026-01-01")))
+    assert pres.prix("bas", 100.0, 150.0) == 120.0
     try:
-        mr.regle_par_fil(liquidite=0.25)                           # ancienne règle (backtest)
-        assert liq.prix("bas", 100.0, 150.0) == 100.0
+        mr.regle_par_fil(liquidite=0.5)                            # règle du 21/12 au 31/12/2026 (backtest)
+        assert liq.prix("bas", 100.0, 150.0) == 140.0 and haut.prix("haut", 200.0, 150.0) == 155.0
     finally:
         mr.regle_par_fil()
-    assert mr.limite_liquidite() == 0.5
+    assert mr.limite_liquidite() == 0.25
 
 
 def _vues(prix, debut="2026-01-02"):

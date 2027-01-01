@@ -243,7 +243,7 @@ def trades_de_la_ligne(actif: sr.Actif, ln: dict, cache: dict, sl_au_3e: bool = 
 
 
 # Règles essayées (modeles_range.regle_par_fil) : 2 bougies pour le retour au 0,5 et / ou la 3e touche (20/12/2026),
-# liquidité de la 3e touche jusqu'au 0,5 au lieu du 0,25 (21/12/2026)
+# liquidité de la 3e touche jusqu'au 0,5 au lieu du 0,25 (21/12/2026 ; règle du scanner jusqu'au 31/12/2026)
 REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
           "les-deux": {"retour": True, "touche3": True}, "liquidite-0.5": {"liquidite": 0.5},
           # règle d'avant le 30/12/2026, puis chaque changement seul ; « non » = les deux, comme le scanner
@@ -269,6 +269,9 @@ REGLES = {"non": {}, "retour": {"retour": True}, "touche3": {"touche3": True},
           # après le backtest du 31/12/2026 : liquidité jusqu'au 0,25 seulement, zone au-delà du 0,25 sans point en moins
           "methode-finale": {"devie": True, "liquidite_vue": True, "bos_vue": True, "liquidite_ut_min": "1h",
                              "zone_limite": 0.5, "liquidite": 0.25, "bougie_plate": 0.02, "malus_zone": False}}
+# essais faits avant le 01/01/2027 : la liquidité pouvait aller jusqu'au 0,5 ; on garde cette limite pour que leurs
+# résultats restent comparables (« liquidite-0.5 » = règles du scanner du 30 et du 31/12/2026, « non » = règles actuelles)
+REGLES = {k: v if k == "non" else {"liquidite": 0.5, **v} for k, v in REGLES.items()}
 TITRES = {"non": "", "range-devie": " — niveaux mesurés sur le range dévié",
           "liq-0.25": " — liquidité de la 3e touche jusqu'au 0,25",
           "range-devie-0.25": " — niveaux mesurés sur le range dévié, liquidité jusqu'au 0,25",
