@@ -1992,7 +1992,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     veille = set(etat.get("liste_methode") or [])
     notes_hier = etat.get("notes_methode") or {}
     etapes = version_a(methode)
-    touches = bos_touches(methode, actifs, etat, maintenant)
+    try:
+        touches = bos_touches(methode, actifs, etat, maintenant)
+    except Exception:  # noqa: BLE001 — la notification part même si cette case échoue
+        print(f"BOS touché hier : échec\n{traceback.format_exc()}", file=sys.stderr)
+        touches = []
     print(f"BOS touchés depuis la notification d'avant : {', '.join(t['actif'] for t in touches) or 'aucun'}", flush=True)
     a_lire = messages_version_a(etapes, veille, args.lien, notes_hier=notes_hier,
                                 entete_vix=ligne_vix(vix_de_la_veille(maintenant)), touches=touches)
