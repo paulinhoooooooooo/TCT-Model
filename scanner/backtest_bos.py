@@ -20,6 +20,10 @@ cassé puis un nouveau plus bas dans la même journée : avec un BOS de petite v
 À chaque nouveau plus bas, le BOS est recherché (et gardé s'il est plus bas) avec les seuls sommets déjà validés à ce
 moment-là. Entrée au BOS (ou à l'ouverture si elle est au-dessus), stop sous le 3e point, objectif en haut du range.
 
+Reprise (colonne « essai » : 2, 3…) : le BOS est cassé, puis le prix refait un plus bas avant le 0,5 et dans le temps. Le modèle
+repart avec un sommet que le prix n'a pas dépassé depuis qu'il s'est formé (Q : 109,74 du 22/12 touché le 24/12, puis
+sommet du 28/12 à 109,75, jamais touché).
+
 Deux façons de suivre :
   - en direct : le BOS change dès qu'un nouveau sommet compte ;
   - « -matin » : l'ordre est posé chaque matin avec le BOS et le stop connus à la clôture de la veille, et ne bouge pas de
@@ -43,6 +47,7 @@ from zigzag import zigzag
 CINQ_MIN = 5 * 60 * 10 ** 9
 JOUR = 86400 * 10 ** 9
 CONTEXTE = 30                       # bougies avant la 2e touche, comme modeles_range.chercher_bos
+ESSAIS = 5                          # entrées au plus sur un même modèle
 
 # nom : (vue de départ = celle du range, limite dans le range, méthode, plus petite vue, écart minimum avec le point bas)
 _BASE = {"bos-actuel": (False, 0.5, "premier", "5m"), "bos-premier": (True, 0.5, "premier", "5m"),
@@ -100,6 +105,11 @@ class Sommets:
         self.barre = np.array([p.barre + d for p in piv], int)
         self.conf = np.array([p.confirme + d for p in piv], int)
         self.prix = np.array([p.prix for p in piv], float)
+        # 1re bougie de 5 min, après celle du sommet, dont la mèche atteint son prix (la fin des cours s'il n'y en a pas)
+        suite = np.searchsorted(cours.t, en[self.barre])
+        m = int(np.searchsorted(cours.t, fin))
+        self.franchi = np.array([next((i + x for x in [_premier(cours.h[i:m] >= q)] if x is not None), len(cours.t))
+                                 for i, q in zip(suite, self.prix)], int)
 
     def barre_du(self, t: int) -> int:
         return int(np.searchsorted(self.st, t, side="right")) - 1
@@ -111,10 +121,11 @@ class Sommets:
         kp = self.barre_du(t_bas)
         return int(self.en[kp]) if self.en[kp] > maintenant and ((self.conf == kp) & (self.barre < kp)).any() else None
 
-    def bos(self, t_bas: int, maintenant: int, limite: float, mini: float = 0.0) -> Optional[tuple]:
+    def bos(self, t_bas: int, maintenant: int, limite: float, mini: float = 0.0,
+            i_connu: Optional[int] = None) -> Optional[tuple]:
         """Règle du 19/12/2026 (modeles_range.bos_dans_la_jambe) : sommet le plus haut entre la 2e touche et le 3e point
         (le plus bas, à `t_bas`), puis sommet le plus bas après lui, entre `mini` et `limite`. (prix, vue, début de la
-        bougie)."""
+        bougie). `i_connu` (reprise) : sans les sommets déjà dépassés avant cette bougie de 5 min."""
         if self.k2 is None:
             return None
         kp = self.barre_du(t_bas)
@@ -123,6 +134,8 @@ class Sommets:
             return None
         top = self.barre[ok[np.argmax(self.prix[ok])]]
         ok = ok[(self.barre[ok] > top) & (self.prix[ok] <= limite) & (self.prix[ok] >= mini)]
+        if i_connu is not None:
+            ok = ok[self.franchi[ok] >= i_connu]
         if not len(ok):
             return None
         k = ok[::-1][np.argmin(self.prix[ok][::-1])]                # à prix égal, le plus récent
@@ -160,13 +173,17 @@ def _cassure(cours: Cours, debut: int, fin: int, bos: float, plus_bas: float) ->
     return k, plus_bas, False
 
 
-def suivre_en_direct(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade: list) -> Optional[dict]:
+def suivre_en_direct(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade: list,
+                     depart: Optional[int] = None) -> Optional[dict]:
     """Entrée d'une règle, le BOS étant refait dès qu'on en sait plus. `etats` : [(1re bougie où l'état est connu, bougie
-    du plus bas, {(limite, écart): {vue: BOS}})]."""
+    du plus bas, {(limite, écart, reprise): {vue: BOS}})]. `depart` : bougie où le stop de l'entrée d'avant est touché
+    (reprise)."""
     _, limite, methode, _, ecart = regle
-    cle = (limite, 0.0 if methode == "dernier" else ecart)
+    cle = (limite, 0.0 if methode == "dernier" else ecart, depart is not None)
     bos = None
     for n, (i0, i_bas, trouves) in enumerate(etats):
+        if depart is not None and i0 <= depart:
+            continue
         r = choisir(methode, cascade, trouves[cle], bos, float(cours.l[i_bas]) * (1 + ecart))
         if r is not None and (bos is None or r[0] < bos[0]):
             bos = r
@@ -179,14 +196,16 @@ def suivre_en_direct(cours: Cours, etats: list, i_fin: int, regle: tuple, cascad
     return None
 
 
-def suivre_au_matin(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade: list) -> Optional[dict]:
+def suivre_au_matin(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade: list,
+                    depart: Optional[int] = None) -> Optional[dict]:
     """Entrée d'une règle quand le BOS et le stop sont refaits une fois par jour, sur les séances terminées, comme le
     scanner : l'ordre est posé le matin et ne bouge pas de la journée. Modèle caché (pas d'ordre) si le BOS est déjà cassé :
-    le jour de la 3e touche, par une mèche après le plus bas ; ensuite, par la clôture du jour du nouveau plus bas."""
+    le jour de la 3e touche, par une mèche après le plus bas ; ensuite, par la clôture du jour du nouveau plus bas.
+    `depart` : bougie où le stop de l'entrée d'avant est touché (reprise à partir du lendemain)."""
     _, limite, methode, _, ecart = regle
-    cle = (limite, 0.0 if methode == "dernier" else ecart)
-    bos, vu, premier = None, None, True
-    for s in range(cours.seance[etats[0][1]] + 1, cours.seance[-1] + 1):
+    cle = (limite, 0.0 if methode == "dernier" else ecart, depart is not None)
+    bos, vu, premier = None, None, depart is None
+    for s in range(cours.seance[etats[0][1] if depart is None else depart] + 1, cours.seance[-1] + 1):
         j0, j1 = int(cours.debuts[s]), int(cours.debuts[s + 1]) if s + 1 < len(cours.debuts) else len(cours.t)
         if j0 >= i_fin:
             return None
@@ -207,6 +226,18 @@ def suivre_au_matin(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade
     return None
 
 
+def entrees(suivre, cours: Cours, etats: list, i_fin: int, regle: tuple, cascade: list) -> list:
+    """Toutes les entrées d'un modèle : la première, puis une reprise à chaque stop touché avant la fin du modèle."""
+    liste, depart = [], None
+    while len(liste) < ESSAIS and (x := suivre(cours, etats, i_fin, regle, cascade, depart)) is not None:
+        liste.append(x)
+        j = 0 if x["touche"] else _premier(cours.l[x["k"] + 1:i_fin] < x["p3"])
+        if j is None:
+            break
+        depart = x["k"] if x["touche"] else x["k"] + 1 + j
+    return liste
+
+
 def etats_du_bos(cours: Cours, vues: dict, i_prise: int, i_fin: int, limites: dict, ecarts: set) -> list:
     """Ce qu'on sait à chaque nouveau plus bas à partir de la prise, et à la fin de la bougie de ce plus bas quand elle
     valide un sommet."""
@@ -222,13 +253,14 @@ def etats_du_bos(cours: Cours, vues: dict, i_prise: int, i_fin: int, limites: di
             if f is not None and (k := int(np.searchsorted(cours.t, f))) <= suivant and k < i_fin:
                 quand.add((k, f))
         for k, m in sorted(quand):
-            etats.append((k, int(i), {(lim, e): {u: v.bos(t_bas, m, prix, float(cours.l[i]) * (1 + e)) for u, v in vues.items()}
-                                       for lim, prix in limites.items() for e in ecarts}))
+            etats.append((k, int(i), {(lim, e, rep): {u: v.bos(t_bas, m, prix, float(cours.l[i]) * (1 + e), k if rep else None)
+                                                         for u, v in vues.items()}
+                                       for lim, prix in limites.items() for e in ecarts for rep in (False, True)}))
     return etats
 
 
 def trades_bos(actif: "sr.Actif", ln: dict, regles: tuple, cours: Cours, note_min: float) -> dict:
-    """{règle: trade} pour une ligne du rapport (un range) : mêmes filtres que backtest_rr.trades_de_la_ligne (à l'heure,
+    """{règle: [trades]} pour une ligne du rapport (un range) : mêmes filtres que backtest_rr.trades_de_la_ligne (à l'heure,
     note, stop à 15 % au plus), vérifiés avec ce qu'on sait au moment de la cassure."""
     out: dict = {}
     ut = ln["ut"]
@@ -266,26 +298,33 @@ def trades_bos(actif: "sr.Actif", ln: dict, regles: tuple, cours: Cours, note_mi
         cascade = cascades[regle[0]]
         cascade = cascade[:cascade.index(regle[3]) + 1]
         for g, f in ((nom, suivre_en_direct), (nom + "-matin", suivre_au_matin)):
-            x = f(cours, etats, i_fin, regle, cascade) if g in regles else None
-            if x is None:
-                continue
-            k, p3, (bos, bos_ut, bos_le) = x["k"], x["p3"], x["bos"]
-            b3 = int(np.searchsorted(st, cours.t[x["i_bas"]], side="right")) - 1
-            note = max(0.0, sr.note_touche_faite(e, b3 - b2, ln["bas_gain"]) - sr.malus_cible("bas", cible3, haut, bas, zh))
-            if not note >= note_min or not p3 < bos < cible or bos / p3 - 1 > sr.SL_MAX:
-                continue
-            entree = max(bos, float(cours.o[k]))
-            t = {"actif": ln["actif"], "classe": ln["classe"], "ut": ut, "cote": "bas", "range": sr._range_txt(ln), "bos": bos,
-                 "bos_ut": bos_ut, "casse": pd.Timestamp(int(cours.t[k]), tz="UTC").tz_convert(sr.NY).date().isoformat(),
-                 "p2": p2, "p3": p3, "cible": cible, "entree": entree, "note": note, "cible3": cible3,
-                 "cible3_pos": (cible3 - bas) / (haut - bas), "bos_pos": (bos - bas) / (haut - bas), "bos_le": _iso(bos_le),
-                 "casse_a": _iso(cours.t[k]), "prise_a": _iso(cours.t[i_prise]), "p3_a": _iso(cours.t[x["i_bas"]])}
-            for s, sl in (("", min(p2, p3)), ("_2e", p2), ("_3e", p3)):
-                t.update(_sortie(cours, k, bos, entree, sl, cible, x["touche"] and s == "_3e", s))
-            t["rr_reel"] = (cible - entree) / (entree - t["stop"]) if entree > t["stop"] else np.nan
-            t["r_reel"] = t["rr_reel"] if t["issue"] == "gagné" else -1.0 if t["issue"] == "perdu" else np.nan
-            out[g] = t
+            for essai, x in enumerate(entrees(f, cours, etats, i_fin, regle, cascade) if g in regles else (), 1):
+                t = _trade(actif, ln, cours, x, st, b2, e, (haut, bas, zh, cible3, cible, p2), note_min)
+                if t is not None:
+                    out.setdefault(g, []).append({**t, "essai": essai, "prise_a": _iso(cours.t[i_prise])})
     return out
+
+
+def _trade(actif: "sr.Actif", ln: dict, cours: Cours, x: dict, st: np.ndarray, b2: int, e: float,
+           prix: tuple, note_min: float) -> Optional[dict]:
+    """Une entrée avec ses niveaux et ses sorties, ou None si elle ne passe pas les filtres."""
+    haut, bas, zh, cible3, cible, p2 = prix
+    k, p3, (bos, bos_ut, bos_le) = x["k"], x["p3"], x["bos"]
+    b3 = int(np.searchsorted(st, cours.t[x["i_bas"]], side="right")) - 1
+    note = max(0.0, sr.note_touche_faite(e, b3 - b2, ln["bas_gain"]) - sr.malus_cible("bas", cible3, haut, bas, zh))
+    if not note >= note_min or not p3 < bos < cible or bos / p3 - 1 > sr.SL_MAX:
+        return None
+    entree = max(bos, float(cours.o[k]))
+    t = {"actif": ln["actif"], "classe": ln["classe"], "ut": ln["ut"], "cote": "bas", "range": sr._range_txt(ln), "bos": bos,
+         "bos_ut": bos_ut, "casse": pd.Timestamp(int(cours.t[k]), tz="UTC").tz_convert(sr.NY).date().isoformat(),
+         "p2": p2, "p3": p3, "cible": cible, "entree": entree, "note": note, "cible3": cible3,
+         "cible3_pos": (cible3 - bas) / (haut - bas), "bos_pos": (bos - bas) / (haut - bas), "bos_le": _iso(bos_le),
+         "casse_a": _iso(cours.t[k]), "p3_a": _iso(cours.t[x["i_bas"]])}
+    for s, sl in (("", min(p2, p3)), ("_2e", p2), ("_3e", p3)):
+        t.update(_sortie(cours, k, bos, entree, sl, cible, x["touche"] and s == "_3e", s))
+    t["rr_reel"] = (cible - entree) / (entree - t["stop"]) if entree > t["stop"] else np.nan
+    t["r_reel"] = t["rr_reel"] if t["issue"] == "gagné" else -1.0 if t["issue"] == "perdu" else np.nan
+    return t
 
 
 def _sortie(cours: Cours, k: int, bos: float, entree: float, sl: float, cible: float, touche: bool, s: str) -> dict:

@@ -50,7 +50,7 @@ def test_choix_du_bos_selon_la_regle():
 
 
 def _etat(i0, i_bas, prix):
-    return (i0, i_bas, {(0.5, 0.0): {"1h": None if prix is None else (prix, "1h", 0)}})
+    return (i0, i_bas, {(0.5, 0.0, rep): {"1h": None if prix is None else (prix, "1h", 0)} for rep in (False, True)})
 
 
 REGLE = (False, 0.5, "premier", "1h", 0.0)
@@ -108,6 +108,26 @@ def test_bos_a_trois_pour_cent_du_point_bas():
     assert v.bos(1050, 1100, 115.0)[0] == 102.0
     assert v.bos(1050, 1100, 115.0, 100 * 1.03) == (104.0, "1h", 400)
     assert v.bos(1050, 1100, 103.5, 100 * 1.03) is None
+
+
+def test_reprise_apres_un_bos_casse_puis_un_nouveau_plus_bas():
+    """Q (24 puis 28/12/2026) : BOS 105 touché puis stop à 100 ; nouveau sommet à 104 après le plus bas : 2e entrée."""
+    c = _cours([(0, 104, 104, 100, 101), (1, 104, 106, 103, 104), (1, 104, 104, 95, 96), (2, 96, 104, 96, 97), (2, 97, 97, 94, 95),
+                (3, 95, 103, 95, 103), (4, 103, 105, 103, 105), (4, 105, 130, 105, 130)])
+    etats = [_etat(1, 0, 105.0), _etat(3, 2, 105.0), _etat(5, 4, 104.0)]
+    etats[1][2][0.5, 0.0, True] = {"1h": None}                                # le sommet à 105 a déjà été dépassé
+    for f in (bb.suivre_en_direct, bb.suivre_au_matin):
+        x = bb.entrees(f, c, etats, 8, REGLE, ["1h"])
+        assert [(q["k"], q["bos"][0], q["p3"]) for q in x] == [(1, 105.0, 100.0), (6, 104.0, 94.0)]
+
+
+def test_sommet_deja_depasse_refuse_pour_une_reprise():
+    v = bb.Sommets.__new__(bb.Sommets)
+    v.ut, v.k2 = "1h", 0
+    v.st, v.en = np.arange(12) * 100, np.arange(12) * 100 + 100
+    v.barre, v.conf, v.prix, v.franchi = np.array([1, 4, 7]), np.array([3, 6, 9]), np.array([120.0, 102.0, 104.0]), np.array([99, 8, 99])
+    assert v.bos(1050, 1100, 115.0)[0] == 102.0                               # 1re entrée : règle du scanner
+    assert v.bos(1050, 1100, 115.0, 0.0, 10)[0] == 104.0                      # reprise : 102 dépassé à la bougie 8
 
 
 def test_noms_des_regles():

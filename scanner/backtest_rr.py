@@ -351,7 +351,7 @@ def calculer(actif: sr.Actif, limite: pd.Timestamp, regles: tuple, annees: float
             if noms and cours is not None:
                 for ln in lignes:
                     for n, t in bb.trades_bos(actif, ln, tuple(noms), cours, sr.NOTE_MIN_ESSAI).items():
-                        res[noms[n]][0].append(t)
+                        res[noms[n]][0].extend(t)
             if g not in regles:
                 continue
             trades, rejets = res[g]
