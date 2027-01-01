@@ -1570,16 +1570,122 @@ def etape_a(ln: dict) -> Optional[str]:
 def version_a(modeles: list[dict]) -> dict:
     """{"zone": […], "approche": […]} : modèles à 4/5 ou plus. 🎯 zone touchée (BOS pas encore cassé, encore dans
     le temps) seulement si son R:R est d'au moins 3 et son gain visé d'au plus 50 % (22/12/2026) ; 👀 en approche (pas encore de BOS, donc pas de R:R). Une
-    fois le BOS cassé, le modèle n'est plus envoyé (19/12/2026, soir)."""
+    fois le BOS cassé, le modèle passe une fois dans « BOS touché hier » (bos_touches, 01/01/2027), puis n'est plus envoyé."""
     out = {"zone": [], "approche": []}
     for ln in modeles:
         cote, e = cote_modele(ln), etape_a(ln)
         if e not in out or not _note(ln, cote) >= NOTE_MIN_ESSAI:
             continue
-        if e == "zone" and not (rr_du_modele(ln, cote) >= RR_MIN and _gain_du_modele(ln, cote) <= GAIN_MAX):
+        if e == "zone" and not _passe_les_filtres(ln, cote):
             continue
         out[e].append(ln)
     return out
+
+
+def _passe_les_filtres(ln: dict, cote: Optional[str]) -> bool:
+    return bool(_note(ln, cote) >= NOTE_MIN_ESSAI and rr_du_modele(ln, cote) >= RR_MIN and _gain_du_modele(ln, cote) <= GAIN_MAX)
+
+
+def _trade_du_modele(ln: dict) -> dict:
+    """Ce qu'il faut garder d'un modèle pour dire, le lendemain, que son BOS a été touché."""
+    cote = cote_modele(ln)
+    return {"actif": ln["actif"], "nom": ln.get("nom") or nom(ln["actif"]), "ut": ln.get("ut"), "cote": cote,
+            "note": _note(ln, cote), "range": _range_txt(ln).replace("range : ", ""), "bos": float(ln[f"{cote}_bos"]),
+            "stop": float(ln[f"{cote}_stop"]), "objectif": float(ln["haut"] if cote == "bas" else ln["bas"])}
+
+
+def cibles_du_jour(etapes: dict) -> list[dict]:
+    """Les trades 🎯 de la notification, gardés dans l'état pour le lendemain (une fiche par trade)."""
+    return [_trade_du_modele(ln) for ln, _ in regrouper_meme_touche(etapes.get("zone") or [])]
+
+
+def suite_du_bos(actif: "Actif", t: dict, depuis: pd.Timestamp) -> Optional[dict]:
+    """Le BOS du trade `t` a-t-il été touché (par une mèche) pendant une séance terminée après `depuis` ? None sinon.
+    {"quand", "heure" (False si seul le jour est connu), "cours" (dernière clôture), "stop", "objectif"} : le stop ou
+    l'objectif touché ensuite, d'après le 5 min ; sans 5 min, `stop` = passé sous le stop le même jour."""
+    long = t["cote"] == "bas"
+    d = actif.serie("D")
+    d = d[d["end"] > depuis].reset_index(drop=True)
+
+    def au_dela(df, prix, haut):
+        return (df["high"] >= prix) if haut else (df["low"] <= prix)
+    vus = np.flatnonzero(au_dela(d, t["bos"], long).to_numpy()) if len(d) else []
+    if not len(vus):
+        return None
+    j = d.iloc[vus[0]]
+    out = {"quand": j["start"], "heure": False, "cours": float(d["close"].iat[-1]), "objectif": False,
+           "stop": bool(j["low"] < t["stop"] if long else j["high"] > t["stop"])}
+    try:
+        actif.http = http_binance() if actif.crypto else http_du_fil()
+        cinq = actif.barres("5m", j["start"], d["end"].iat[-1])
+    except Exception:  # noqa: BLE001 — la notification part même sans le 5 min
+        cinq = pd.DataFrame()
+    if cinq.empty:
+        return out
+    k0 = 0
+    if not t.get("hier"):                       # 3e touche et BOS le même jour : le BOS compte après le point bas
+        bas = np.flatnonzero(((cinq["low"] <= t["stop"] * (1 + 1e-9)) if long
+                              else (cinq["high"] >= t["stop"] * (1 - 1e-9))).to_numpy())
+        k0 = int(bas[0]) if len(bas) else 0
+    vus = np.flatnonzero(au_dela(cinq, t["bos"], long).to_numpy()[k0:])
+    if not len(vus):
+        return out
+    k = k0 + int(vus[0])
+    suite = cinq.iloc[k + 1:]
+    perdu = np.flatnonzero(((suite["low"] < t["stop"]) if long else (suite["high"] > t["stop"])).to_numpy())
+    gagne = np.flatnonzero(au_dela(suite, t["objectif"], long).to_numpy())
+    stop = bool(len(perdu)) and (not len(gagne) or perdu[0] <= gagne[0])
+    return {**out, "quand": cinq["start"].iat[k], "heure": True, "stop": stop, "objectif": bool(len(gagne)) and not stop}
+
+
+def bos_touches(methode: list[dict], actifs: list, etat: dict, maintenant: pd.Timestamp) -> list[dict]:
+    """✅ BOS touché hier (01/01/2027) : les trades dont le BOS a été touché pendant une séance terminée depuis la
+    notification d'avant (le samedi pour le vendredi ; rien le dimanche et le lundi pour une action). D'abord les 🎯 de
+    la veille (même si le prix a refait un plus bas ensuite : Q du 24/12/2026), puis les modèles cassés qui n'y étaient pas
+    (3e touche et BOS le même jour), avec les filtres des 🎯. Une fiche par action et par sens."""
+    vus = etat.get("bos_vus_le") or etat.get("genere_le")
+    depuis = pd.Timestamp(vus) if vus else maintenant - pd.Timedelta(days=1)
+    par_nom = {a.symbole: a for a in actifs}
+    trades = [{**t, "hier": True} for t in etat.get("cibles") or []]
+    casses = [ln for ln in methode if etape_a(ln) == "bos" and _passe_les_filtres(ln, cote_modele(ln))]
+    for ln, _ in regrouper_meme_touche(casses):
+        jour = pd.to_datetime(ln[f"{cote_modele(ln)}_bos_casse_le"], format="%d/%m/%Y")
+        fin = ((jour + pd.Timedelta(days=1)).tz_localize("UTC") if ln.get("classe") == "crypto"
+               else (jour + pd.Timedelta(minutes=FERMETURE)).tz_localize(NY))
+        if depuis < fin <= maintenant:
+            trades.append({**_trade_du_modele(ln), "hier": False if "cibles" in etat else None})
+    out, deja = [], set()
+    for t in trades:
+        cle = (t["actif"], t["cote"])
+        if cle in deja or t["actif"] not in par_nom:
+            continue
+        suite = suite_du_bos(par_nom[t["actif"]], t, depuis)
+        if suite is not None:
+            deja.add(cle)
+            out.append({**t, **suite, "stop_touche": suite["stop"], "stop": t["stop"],
+                        "objectif_atteint": suite["objectif"], "objectif": t["objectif"]})
+    return sorted(out, key=lambda t: (-t["note"], t["actif"]))
+
+
+def fiche_bos_touche(t: dict) -> str:
+    """« 𝗤 · Qnity Electronics · 4/5
+      vue 2D · haut 11/11/26 → bas 25/11/26 · BOS 109,74 touché le 24/12 à 15h30 · stop 107,27 · objectif 129,92 · R:R 8,2
+      ❌ Stop touché ensuite » (heure de Paris)."""
+    long = t["cote"] == "bas"
+    quand = pd.Timestamp(t["quand"]).tz_convert("Europe/Paris" if t["heure"] else "UTC")
+    rr = abs(t["objectif"] - t["bos"]) / abs(t["bos"] - t["stop"]) if t["bos"] != t["stop"] else np.nan
+    note = _note_txt({"x_note": t["note"]}, "x").replace("note ", "")
+    detail = (f"{'' if long else 'distribution · '}vue {t['ut']} · {t['range']} · BOS {_p(t['bos'])} touché le {quand:%d/%m}"
+              + (f" à {quand:%Hh%M}" if t["heure"] else "") + f" · stop {_p(t['stop'])} · objectif {_p(t['objectif'])}"
+              + ("" if math.isnan(rr) else f" · R:R {_rr_txt(rr)}") + (" · pas dans 🎯 hier" if t["hier"] is False else ""))
+    gain = round((t["cours"] / t["bos"] - 1) * (1 if long else -1) * 100, 1) + 0.0      # + 0.0 : pas de « -0,0 »
+    if t["objectif_atteint"]:
+        suite = "🏁 Objectif atteint"
+    elif t["stop_touche"]:
+        suite = "❌ Stop touché ensuite" if t["heure"] else "⚠️ Le prix a aussi touché le stop ce jour-là"
+    else:
+        suite = f"En cours : {_p(t['cours'])} ({f'{gain:+.1f}'.replace('.', ',')} % depuis le BOS)"
+    return f"{gras(t['actif'].split('/')[0])} · {t['nom']}{note}\n{detail}\n{suite}"
 
 
 def _decouper(titre: str, blocs: list[str], pied: str, lien: Optional[str],
@@ -1724,13 +1830,17 @@ def ligne_vix(vix: Optional[tuple[pd.Timestamp, float]]) -> str:
 
 def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optional[str] = None,
                        max_octets: int = 3700, notes_hier: Optional[dict] = None,
-                       entete_vix: str = "") -> list[tuple[str, str]]:
-    """Notification de la nuit : le VIX (`entete_vix`), 🎯 zone touchée à R:R 3 ou plus (avec son R:R), puis 👀 en
-    approche (avec sa zone et sa liquidité) ; une fiche par trade."""
+                       entete_vix: str = "", touches: Optional[list[dict]] = None) -> list[tuple[str, str]]:
+    """Notification de la nuit : le VIX (`entete_vix`), 🎯 zone touchée à R:R 3 ou plus (avec son R:R), ✅ BOS touché hier
+    (`touches`, 01/01/2027), puis 👀 en approche (avec sa zone et sa liquidité) ; une fiche par trade."""
     veille, notes_hier = veille or set(), notes_hier or {}
     blocs, modeles = [], []
     for cle, entete in (("zone", f"🎯 Zone touchée, BOS pas encore cassé, R:R ≥ {_rr_txt(RR_MIN)}"),
-                        ("approche", "👀 Zone bientôt touchée")):
+                        ("touche", "✅ BOS touché hier"), ("approche", "👀 Zone bientôt touchée")):
+        if cle == "touche":
+            blocs += [(f"{entete} ({len(touches)})\n\n" if not k else "") + fiche_bos_touche(t)
+                      for k, t in enumerate(touches or [])]
+            continue
         if not etapes.get(cle):
             continue
         # une fiche par trade (20/12/2026) : 🎯 même 3e touche ; 👀 (pas encore de 3e touche) même 2e touche
@@ -1750,13 +1860,13 @@ def messages_version_a(etapes: dict, veille: Optional[set] = None, lien: Optiona
             "stop sous le 3e point, objectif l'autre côté du range. Zone et liquidité cherchées jusqu'au 0,25. Le BOS "
             "doit casser "
             "avant la fin du temps (2e touche + écart entre la 1re et la 2e). 👀 3e touche pas encore faite : zone et "
-            "liquidité où elle est attendue, avec la vue où elles ont été trouvées. Une fois "
-            "le BOS cassé, le modèle n'est plus envoyé. Plusieurs ranges avec la même 3e touche (🎯) ou la même 2e "
+            "liquidité où elle est attendue, avec la vue où elles ont été trouvées. ✅ BOS "
+            "touché depuis la veille (heure de Paris). Plusieurs ranges avec la même 3e touche (🎯) ou la même 2e "
             "touche (👀) : une seule fiche, celle qui vise le plus loin, les autres débuts de range entre parenthèses.")
     if entete_vix and blocs:
         blocs[0] = f"{entete_vix}\n\n{blocs[0]}"
     if not modeles:
-        return _decouper("Modèles TCT : aucun à 4/5 ou plus", [], f"{entete_vix}\n\n{pied}" if entete_vix else pied,
+        return _decouper("Modèles TCT : aucun à 4/5 ou plus", blocs, f"{entete_vix}\n\n{pied}" if entete_vix and not blocs else pied,
                          lien, max_octets)
     k = sum(cle_range(ln) not in veille for ln in modeles)
     return _decouper(f"Modèles TCT : {len(modeles)} (dont {k} 🆕)", blocs, pied, lien, max_octets)
@@ -1785,12 +1895,16 @@ def nouvelles_alertes(alertes_recentes: list[dict], etat: dict) -> list[dict]:
 def etat_suivant(etat: dict, envoyees: list[dict], maintenant: pd.Timestamp,
                  liste: Optional[list[str]] = None, liste_forte_baisse: Optional[list[str]] = None,
                  liste_bos: Optional[list[str]] = None, liste_methode: Optional[list[str]] = None,
-                 notes_methode: Optional[dict] = None) -> dict:
+                 notes_methode: Optional[dict] = None, cibles: Optional[list[dict]] = None) -> dict:
     garde = maintenant - pd.Timedelta(days=GARDE_ALERTES)
     memo = {k: v for k, v in (etat.get("alertes_envoyees") or {}).items() if pd.Timestamp(v, tz="UTC") >= garde}
     for a in envoyees:
         memo[a["id"]] = maintenant.strftime("%Y-%m-%d")
-    return {"genere_le": maintenant.strftime("%Y-%m-%dT%H:%M:%SZ"), "alertes_envoyees": memo,
+    # 🎯 de la notification, et séances déjà regardées pour « BOS touché hier » : inchangés si l'envoi a échoué
+    bos = ({"cibles": cibles, "bos_vus_le": maintenant.strftime("%Y-%m-%dT%H:%M:%SZ")} if cibles is not None
+           else {k: etat[k] for k in ("cibles", "bos_vus_le") if k in etat}
+           or ({"bos_vus_le": etat["genere_le"]} if etat.get("genere_le") else {}))
+    return {"genere_le": maintenant.strftime("%Y-%m-%dT%H:%M:%SZ"), "alertes_envoyees": memo, **bos,
             "liste": sorted(liste) if liste is not None else etat.get("liste", []),
             "liste_forte_baisse": (sorted(liste_forte_baisse) if liste_forte_baisse is not None
                                    else etat.get("liste_forte_baisse", [])),
@@ -1878,10 +1992,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     veille = set(etat.get("liste_methode") or [])
     notes_hier = etat.get("notes_methode") or {}
     etapes = version_a(methode)
+    touches = bos_touches(methode, actifs, etat, maintenant)
+    print(f"BOS touchés depuis la notification d'avant : {', '.join(t['actif'] for t in touches) or 'aucun'}", flush=True)
     a_lire = messages_version_a(etapes, veille, args.lien, notes_hier=notes_hier,
-                                entete_vix=ligne_vix(vix_de_la_veille(maintenant)))
+                                entete_vix=ligne_vix(vix_de_la_veille(maintenant)), touches=touches)
     with open(args.sortie / "rapport_ranges.md", "a", encoding="utf-8") as f:
-        f.write("\n\n## Notification de la nuit (🎯 R:R 3 ou plus, 👀 en approche)\n\n"
+        f.write("\n\n## Notification de la nuit (🎯 R:R 3 ou plus, ✅ BOS touché hier, 👀 en approche)\n\n"
                 + "\n\n".join(f"### {t}\n\n" + m.replace("\n", "  \n") for t, m in a_lire) + "\n")
     (args.sortie / "notification.md").write_text(
         "\n\n".join(f"# {t}\n\n{m}" for t, m in a_lire) or "Aucun modèle (méthode du 17/12/2026) : pas de notification.",
@@ -1902,7 +2018,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     liste_methode = [cle_range(ln) for ln in methode] if envoye else None
     notes_methode = notes_des_modeles(methode) if envoye else None
     suivant = etat_suivant(etat, nouvelles if envoye else [], maintenant, liste, liste_fb, liste_bos,
-                           liste_methode, notes_methode)
+                           liste_methode, notes_methode, cibles_du_jour(etapes) if envoye else None)
     (args.sortie / "etat_ranges.json").write_text(json.dumps(suivant, ensure_ascii=False, indent=1),
                                                   encoding="utf-8")
     print(f"{len(recentes)} alerte(s) récente(s), {len(nouvelles)} nouvelle(s) ; rapport : "

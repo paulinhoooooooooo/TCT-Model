@@ -521,3 +521,11 @@ touché, arrêt à la déviation (0,3), objectif l'autre côté (+3,33 R). Sans 
     - Backtest sur 10 ans (note ≥ 4, R:R ≥ 3, gain visé ≤ 50 %, stop au 3e point, 1 % de risque sur 2 000 €) : 34,2 %
       de réussite et +11,39 € par trade sur 1 897 trades, contre 33,1 % et +9,94 € sur 2 082. S&P SmallCap 600 : 30,9 %
       et +5,66 € contre 29,9 % et +4,98 €.
+41. **Case « BOS touché hier » (01/01/2027)** (`bos_touches`, `suite_du_bos`, `fiche_bos_touche`). Entre 🎯 et 👀 : les
+    trades dont une mèche a touché le BOS pendant une séance terminée depuis la notification d'avant (une seule fois : le
+    samedi pour le vendredi).
+    - Les 🎯 de la veille (gardés dans `etat_ranges.json`, « cibles »), même si le prix a refait un plus bas ensuite. Exemple
+      Q : BOS 109,74 touché le 24/12 à 15h30, puis 107,11 le même jour.
+    - Les modèles cassés qui n'étaient pas dans 🎯 la veille (3e touche et BOS le même jour), avec les mêmes filtres (note
+      ≥ 4, R:R ≥ 3, gain visé ≤ 50 %) : « pas dans 🎯 hier ».
+    - Ensuite, d'après le 5 min : stop touché, objectif atteint, ou gain depuis le BOS au dernier cours.
