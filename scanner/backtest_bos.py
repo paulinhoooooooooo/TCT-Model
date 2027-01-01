@@ -10,7 +10,9 @@ Mêmes ranges, zones, liquidités et 3es touches que le scanner ; seul le BOS ch
   - « premier-025 » : idem, mais le sommet doit être sous le 0,25 du range (sinon on descend) ;
   - « meme-vue »    : après un nouveau plus bas, on descend jusqu'à la vue du BOS déjà trouvé (Q : 109,02) ;
   - « dernier-X »   : le sommet le plus bas de toutes les vues, de celle du range jusqu'à X (1h, 30m, 15m ou 5m) : le
-                      dernier BOS formé.
+                      dernier BOS formé ;
+  - « …-3pc »       : chaque règle, mais le BOS doit être à au moins 3 % au-dessus du point bas : un sommet plus proche ne
+                      compte pas, on prend le suivant (dans la même vue, sinon plus bas dans les vues).
 
 Suivi en bougies de 5 min, de la prise de la cible à la sortie. Le suivi en bougies D de backtest_rr.py ne voit pas un BOS
 cassé puis un nouveau plus bas dans la même journée : avec un BOS de petite vue, il oublierait des trades perdus.
@@ -41,12 +43,12 @@ CINQ_MIN = 5 * 60 * 10 ** 9
 JOUR = 86400 * 10 ** 9
 CONTEXTE = 30                       # bougies avant la 2e touche, comme modeles_range.chercher_bos
 
-# nom : (vue de départ = celle du range, limite dans le range, méthode, plus petite vue)
+# nom : (vue de départ = celle du range, limite dans le range, méthode, plus petite vue, écart minimum avec le point bas)
 _BASE = {"bos-actuel": (False, 0.5, "premier", "5m"), "bos-premier": (True, 0.5, "premier", "5m"),
          "bos-premier-025": (True, 0.25, "premier", "5m"), "bos-meme-vue": (False, 0.5, "meme-vue", "5m"),
          "bos-dernier-1h": (True, 0.5, "dernier", "1h"), "bos-dernier-30m": (True, 0.5, "dernier", "30m"),
          "bos-dernier-15m": (True, 0.5, "dernier", "15m"), "bos-dernier-5m": (True, 0.5, "dernier", "5m")}
-REGLES_BOS = {n + s: v for s in ("", "-matin") for n, v in _BASE.items()}
+REGLES_BOS = {n + x + s: v + (ecart,) for s in ("", "-matin") for x, ecart in (("", 0.0), ("-3pc", 0.03)) for n, v in _BASE.items()}
 PRECIS = {f"precis-{g}{s}": g for g in ("liquidite-0.5", "zone-0.5", "sans-limite", "range-devie-0.25") for s in ("", "-matin")}
 
 
@@ -108,9 +110,10 @@ class Sommets:
         kp = self.barre_du(t_bas)
         return int(self.en[kp]) if self.en[kp] > maintenant and ((self.conf == kp) & (self.barre < kp)).any() else None
 
-    def bos(self, t_bas: int, maintenant: int, limite: float) -> Optional[tuple]:
+    def bos(self, t_bas: int, maintenant: int, limite: float, mini: float = 0.0) -> Optional[tuple]:
         """Règle du 19/12/2026 (modeles_range.bos_dans_la_jambe) : sommet le plus haut entre la 2e touche et le 3e point
-        (le plus bas, à `t_bas`), puis sommet le plus bas après lui, sous `limite`. (prix, vue, début de la bougie)."""
+        (le plus bas, à `t_bas`), puis sommet le plus bas après lui, entre `mini` et `limite`. (prix, vue, début de la
+        bougie)."""
         if self.k2 is None:
             return None
         kp = self.barre_du(t_bas)
@@ -118,7 +121,7 @@ class Sommets:
         if not len(ok):
             return None
         top = self.barre[ok[np.argmax(self.prix[ok])]]
-        ok = ok[(self.barre[ok] > top) & (self.prix[ok] <= limite)]
+        ok = ok[(self.barre[ok] > top) & (self.prix[ok] <= limite) & (self.prix[ok] >= mini)]
         if not len(ok):
             return None
         k = ok[::-1][np.argmin(self.prix[ok][::-1])]                # à prix égal, le plus récent
@@ -157,11 +160,11 @@ def _cassure(cours: Cours, debut: int, fin: int, bos: float, plus_bas: float) ->
 
 def suivre_en_direct(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade: list) -> Optional[dict]:
     """Entrée d'une règle, le BOS étant refait dès qu'on en sait plus. `etats` : [(1re bougie où l'état est connu, bougie
-    du plus bas, {limite: {vue: BOS}})]."""
-    _, limite, methode, _ = regle
+    du plus bas, {(limite, écart): {vue: BOS}})]."""
+    _, limite, methode, _, ecart = regle
     bos = None
     for n, (i0, i_bas, trouves) in enumerate(etats):
-        r = choisir(methode, cascade, trouves[limite], bos)
+        r = choisir(methode, cascade, trouves[limite, ecart], bos)
         if r is not None and (bos is None or r[0] < bos[0]):
             bos = r
         i1 = etats[n + 1][0] if n + 1 < len(etats) else i_fin
@@ -177,7 +180,7 @@ def suivre_au_matin(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade
     """Entrée d'une règle quand le BOS et le stop sont refaits une fois par jour, sur les séances terminées, comme le
     scanner : l'ordre est posé le matin et ne bouge pas de la journée. Modèle caché (pas d'ordre) si le BOS est déjà cassé :
     le jour de la 3e touche, par une mèche après le plus bas ; ensuite, par la clôture du jour du nouveau plus bas."""
-    _, limite, methode, _ = regle
+    _, limite, methode, _, ecart = regle
     bos, vu, premier = None, None, True
     for s in range(cours.seance[etats[0][1]] + 1, cours.seance[-1] + 1):
         j0, j1 = int(cours.debuts[s]), int(cours.debuts[s + 1]) if s + 1 < len(cours.debuts) else len(cours.t)
@@ -185,7 +188,7 @@ def suivre_au_matin(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade
             return None
         etat = [x for x in etats if x[0] <= j0][-1]
         if etat is not vu:
-            r = choisir(methode, cascade, etat[2][limite], bos)
+            r = choisir(methode, cascade, etat[2][limite, ecart], bos)
             if r is not None and (bos is None or r[0] < bos[0]):
                 bos = r
                 if (cours.h[etat[1] + 1:j0].max(initial=-np.inf) if premier else cours.c[j0 - 1]) >= bos[0]:
@@ -200,7 +203,7 @@ def suivre_au_matin(cours: Cours, etats: list, i_fin: int, regle: tuple, cascade
     return None
 
 
-def etats_du_bos(cours: Cours, vues: dict, i_prise: int, i_fin: int, limites: dict) -> list:
+def etats_du_bos(cours: Cours, vues: dict, i_prise: int, i_fin: int, limites: dict, ecarts: set) -> list:
     """Ce qu'on sait à chaque nouveau plus bas à partir de la prise, et à la fin de la bougie de ce plus bas quand elle
     valide un sommet."""
     bas = cours.l[i_prise:i_fin]
@@ -215,7 +218,8 @@ def etats_du_bos(cours: Cours, vues: dict, i_prise: int, i_fin: int, limites: di
             if f is not None and (k := int(np.searchsorted(cours.t, f))) <= suivant and k < i_fin:
                 quand.add((k, f))
         for k, m in sorted(quand):
-            etats.append((k, int(i), {lim: {u: v.bos(t_bas, m, prix) for u, v in vues.items()} for lim, prix in limites.items()}))
+            etats.append((k, int(i), {(lim, e): {u: v.bos(t_bas, m, prix, float(cours.l[i]) * (1 + e)) for u, v in vues.items()}
+                                       for lim, prix in limites.items() for e in ecarts}))
     return etats
 
 
@@ -250,7 +254,8 @@ def trades_bos(actif: "sr.Actif", ln: dict, regles: tuple, cours: Cours, note_mi
     cascades = {d: (mr.CASCADES_BOS_VUE if d else mr.CASCADES_BOS).get(ut, mr.CASCADES_BOS["D"]) for d in (False, True)}
     fin = int(cours.t[i_fin - 1]) + CINQ_MIN
     vues = {u: Sommets(cours, u, int(st[b2]), int(en[b2]), fin) for u in dict.fromkeys(cascades[True] + cascades[False])}
-    etats = etats_du_bos(cours, vues, i_prise, i_fin, {x: bas + x * (haut - bas) for x in (0.25, 0.5)})
+    etats = etats_du_bos(cours, vues, i_prise, i_fin, {x: bas + x * (haut - bas) for x in (0.25, 0.5)},
+                         {REGLES_BOS[g][4] for g in regles})
     cible, p2 = float(ln["range_haut_prix"]), float(ln["bas_touche2_prix"])
     for nom in dict.fromkeys(g.removesuffix("-matin") for g in regles):
         regle = REGLES_BOS[nom]

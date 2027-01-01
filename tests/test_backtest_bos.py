@@ -48,10 +48,10 @@ def test_choix_du_bos_selon_la_regle():
 
 
 def _etat(i0, i_bas, prix):
-    return (i0, i_bas, {0.5: {"1h": None if prix is None else (prix, "1h", 0)}})
+    return (i0, i_bas, {(0.5, 0.0): {"1h": None if prix is None else (prix, "1h", 0)}})
 
 
-REGLE = (False, 0.5, "premier", "1h")
+REGLE = (False, 0.5, "premier", "1h", 0.0)
 
 
 def test_bos_casse_puis_nouveau_plus_bas_le_meme_jour_est_perdu():
@@ -97,9 +97,20 @@ def test_bos_valide_seulement_a_la_fin_de_sa_bougie():
     assert v.bos(750, 800, 107.0) is None and v.bos(650, 9999, 115.0) is None   # au-dessus de la limite ; validé trop tard
 
 
+def test_bos_a_trois_pour_cent_du_point_bas():
+    # point bas à 100 : le sommet à 102 est trop près, on prend celui à 104 (sous la limite), sinon rien dans cette vue
+    v = bb.Sommets.__new__(bb.Sommets)
+    v.ut, v.k2 = "1h", 0
+    v.st, v.en = np.arange(12) * 100, np.arange(12) * 100 + 100
+    v.barre, v.conf, v.prix = np.array([1, 4, 7]), np.array([3, 6, 9]), np.array([120.0, 104.0, 102.0])
+    assert v.bos(1050, 1100, 115.0)[0] == 102.0
+    assert v.bos(1050, 1100, 115.0, 100 * 1.03) == (104.0, "1h", 400)
+    assert v.bos(1050, 1100, 103.5, 100 * 1.03) is None
+
+
 def test_noms_des_regles():
     assert set(bb.PRECIS.values()) <= set(b.REGLES) and not set(bb.REGLES_BOS) & set(b.REGLES)
-    for depart, limite, methode, plancher in bb.REGLES_BOS.values():
-        assert limite in (0.25, 0.5) and methode in ("premier", "meme-vue", "dernier")
+    for depart, limite, methode, plancher, ecart in bb.REGLES_BOS.values():
+        assert limite in (0.25, 0.5) and ecart in (0.0, 0.03) and methode in ("premier", "meme-vue", "dernier")
         for ut in ("D", "2D", "3D", "5D", "W"):
             assert plancher in (mr.CASCADES_BOS_VUE if depart else mr.CASCADES_BOS).get(ut, mr.CASCADES_BOS["D"])
